@@ -1,0 +1,24 @@
+Dec 07 21:34:38 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=0 (0/s) lag=n/a duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:34:48 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=17939 (1794/s) lag mean=4.5ms p95=9ms p99=13ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:34:58 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=60968 (4303/s) lag mean=9.4ms p95=17ms p99=21ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:35:08 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=103350 (4238/s) lag mean=15.1ms p95=34ms p99=71ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:35:18 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=158661 (5531/s) lag mean=12.1ms p95=18ms p99=23ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:35:28 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=216163 (5750/s) lag mean=13.5ms p95=20ms p99=70ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:35:38 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=274031 (5787/s) lag mean=14.4ms p95=20ms p99=111ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:35:48 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=331078 (5705/s) lag mean=12.4ms p95=19ms p99=29ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:35:58 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=388757 (5768/s) lag mean=12.5ms p95=19ms p99=28ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:36:08 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=432962 (4421/s) lag mean=12.1ms p95=20ms p99=32ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:36:18 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=490553 (5759/s) lag mean=17.9ms p95=26ms p99=204ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:36:28 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=547798 (5725/s) lag mean=12.6ms p95=20ms p99=39ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:36:38 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=605298 (5750/s) lag mean=12.6ms p95=19ms p99=36ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:36:48 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=662387 (5709/s) lag mean=12.9ms p95=20ms p99=40ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:36:58 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=720021 (5763/s) lag mean=27.7ms p95=53ms p99=396ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:37:08 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=769246 (4923/s) lag mean=15.9ms p95=34ms p99=151ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:37:18 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=826893 (5765/s) lag mean=29.6ms p95=192ms p99=403ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:37:28 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=884291 (5740/s) lag mean=108.1ms p95=417ms p99=473ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:37:38 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=942526 (5824/s) lag mean=202.1ms p95=471ms p99=513ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:37:48 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=997981 (5546/s) lag mean=271.7ms p95=518ms p99=567ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:37:58 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=1000000 (202/s) lag mean=313.4ms p95=500ms p99=550ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:38:08 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=1000000 (0/s) lag=n/a duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:38:18 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=1000000 (0/s) lag=n/a duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:38:28 ip-172-31-3-6.us-west-2.compute.internal java[32573]: processed=1000000 (0/s) lag=n/a duplicates=0 retries=0 failed=0 orderingViolations=0

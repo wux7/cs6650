@@ -1,0 +1,26 @@
+# Runs the consumer and restarts it whenever it exits (crash, OOM, or its own health check).
+#
+# Install on the consumer EC2 instance:
+#   sudo mkdir -p /opt/skitrak /etc/skitrak
+#   sudo cp skitrak-consumer.jar /opt/skitrak/
+#   sudo cp consumer.env.example /etc/skitrak/consumer.env   # then set RABBIT_HOST etc.
+#   sudo cp skitrak-consumer.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now skitrak-consumer
+#
+# Logs:   journalctl -u skitrak-consumer -f
+# Health: curl localhost:8081/health
+
+[Unit]
+Description=SkiTrak consumer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/skitrak/consumer.env
+ExecStart=/usr/bin/java -jar /opt/skitrak/skitrak-consumer.jar
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

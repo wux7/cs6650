@@ -1,0 +1,1716 @@
+===== USER =====
+@"/Users/easonwu/Downloads/assignment2.md" @"/Users/easonwu/Downloads/skitrak-a1-submission.zip"
+here's the A2 spec and my A1 code. what are the main distributed systems problems in this assignment
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+The core problem is that state now lives in more than one place. In A1 everything was in one JVM, so every subscriber was in one map and there was nothing to keep consistent. In A2 the swipe, the aggregation and the WebSocket connection can each be on a different machine. Here are the main problems, roughly in order of importance, with where each one shows up in your code.
+
+## 1. Connection locality (the core problem)
+In `LeaderboardEndpoint`, `subscribers` is a `static` map, so it belongs to one JVM. Behind the ALB, each ingest server only knows its own WebSocket sessions. The consumer that computes resort 3's new top-5 runs on a separate host and has no reference to those sessions.
+
+- **Backplane (my recommendation):** consumers publish leaderboard updates to a fanout exchange. Each ingest server binds its own temporary queue and pushes to its local sessions. Any server can serve any resort, so ALB failover and WebSocket reconnects just work. The cost is that each update is delivered N times, once per server.
+- **Co-location:** both the swipe stream and the WebSocket connections for a resort go to one node. To do that, you'd have to route both `/skiers/{resortID}/...` and `/leaderboard/{resortID}` by resort at the ALB, which fights the round-robin load balancing you're supposed to show in Part 3.
+- **Follow-on issues to handle either way:**
+  - A client that connects mid-run gets nothing until the next change. You need a snapshot on connect, such as a last-value cache per resort.
+  - Broadcast volume: about 1,500 swipes/s across 10 resorts is about 150 per resort per second, and early in a run the top-5 changes almost every time. Combining updates into one per resort every ~100–200 ms is easy to defend in the design doc.
+
+## 2. At-least-once delivery and idempotence
+- **Where duplicates come from:**
+  - A consumer crashes after aggregating but before acking.
+  - The ingest server re-publishes after a lost publisher confirm.
+  - Your client retries an HTTP POST (A1 already does up to 5 retries) because the 201 was lost. This is the subtle one: if the server assigns `eventId`, the retry gets a new id and deduping on `eventId` won't catch it. Either the client generates the id or you accept and document the gap.
+- **Atomicity:** "Mark seen" and "add vertical" must happen together. One thread per resort makes this easy (see #3).
+- **Memory:** a dedupe set holding 1M ids grows without bound. Bound it with a time window or an LRU.
+- **Restarts:** all state is in memory, so a consumer restart loses both the totals and the dedupe set. Name this limit in the design doc rather than hide it.
+
+## 3. Ordering limits parallelism
+- One thread per resort queue preserves order, but it also caps useful aggregation threads at **10**. When you test 20, 40 and 80 consumer threads, the extra threads add nothing to aggregation. Predicting that, then showing it in the data, is good analysis.
+- Totals are sums, so their order doesn't matter. What ordering really protects is the broadcast sequence: a stale top-5 must never overwrite a newer one on the client.
+- Ordering also makes `TopN` simple. Totals only go up, so each update is just a comparison against the current #5, with no locks.
+- Watch out for `nack` with requeue combined with prefetch > 1: it can reorder messages.
+
+## 4. No swipe loss vs. bounded queues
+- "Configure TTL and queue limits" conflicts with "no swipe loss." RabbitMQ's default overflow behavior (`drop-head`) silently discards the oldest messages. Use `x-overflow: reject-publish` so the producer gets a nack.
+- Only return 201 after the publish is confirmed, and use durable queues with persistent messages.
+- **Confirm latency:** waiting synchronously for every confirm adds a broker round-trip to every request. Batched or async confirms are the throughput lever.
+
+## 5. Producer reliability
+- **Pool sizing:** Tomcat has 200 request threads by default, so a small channel pool means threads block when they try to borrow a channel. Size the pool from your thread count, not by guessing.
+- **Reconnection:** a dropped connection invalidates every channel at once. Rebuild the whole pool, and make sure threads waiting to borrow don't deadlock or get dead channels.
+- **Broker down:** decide whether the server returns 503 quickly, which the client retries, or buffers. A circuit breaker is how you make that choice explicit.
+
+## 6. Rebalancing consumers
+"Dynamic scaling" plus "each consumer owns a subset of resorts" means a resort's in-memory state (skier totals and TopN) has to move when ownership moves. RabbitMQ's single-active-consumer gives you safe failover, but not the state handoff. Within one consumer process this is manageable. Across hosts it's a real problem, and saying so earns design points.
+
+## 7. A practical trap from your A1 results
+Your A1 runs topped out at about 1,460/s with server CPU at 15–25%. You suspected the client or your home uplink. If that's right, adding 2 or 4 ingest servers **won't raise throughput**, and that's 5 rubric points ("improved throughput over single instance"). Run the client on an EC2 instance in the same region before the 1/2/4-instance comparison, or the bottleneck you measure will be your laptop.
+
+A smaller related point: a WebSocket is a single TCP connection, so it stays on one server anyway. ALB stickiness only affects reconnects. Also, Java's built-in WebSocket client (`java.net.http`) doesn't keep the ALB's cookie unless you set a `CookieHandler`. With a backplane, stickiness barely matters, which is itself an argument for the backplane.
+
+===== USER =====
+the spec says a websocket connection lives on one server but the swipe can be processed anywhere. explain why this is a problem
+
+===== CLAUDE =====
+The short version: the thing that knows the new answer (the consumer) can't reach the thing that needs it (the WebSocket socket), because a socket is a physical object in one machine's memory and can't be addressed from anywhere else.
+
+## A WebSocket connection is one machine's private object
+
+When a client opens `/leaderboard/3`, it does a TCP handshake with one specific server process. The result is a socket: a file descriptor in that process, plus kernel buffers and TCP sequence numbers on that machine. In your A1 code it shows up as a `Session` in a `static` map in `LeaderboardEndpoint`.
+
+Only that process can write to the socket. The `Session` isn't data you can send somewhere else. It's a handle to a live connection that exists only in that JVM on that host. Another machine can't "use" it, any more than it could write to your laptop's open file handles.
+
+HTTP never had this problem. Each POST is short and self-contained, so any server can answer it and nobody cares which one did. A WebSocket is long-lived and the server pushes to it, so the server that has to push is fixed when the client connects.
+
+## The swipe arrives somewhere else, at some other time
+
+Follow one swipe for resort 3 in the A2 design:
+
+1. The client POSTs the swipe. The ALB sends it to **ingest server B**.
+2. B publishes it to `resort.3` in RabbitMQ.
+3. A thread on the **consumer host C** pulls it, adds the vertical, and finds that resort 3's top-5 changed.
+4. C now has the new leaderboard and needs to push it to everyone watching resort 3.
+
+Those watchers connected earlier, and the ALB spread them out. Alice's socket is on **server A** and Bob's is on **server D**. C holds neither socket and has no reference to them. Its subscriber map is empty, because nobody ever connected to the consumer.
+
+So the process that computes the update can't deliver it, and the processes that can deliver it never saw the swipe.
+
+## Why it doesn't fix itself
+
+- **The ALB routes each request separately.** It picks a server for the swipe and separately picks one for the WebSocket, with no shared logic tying a resort's swipes to that resort's watchers. Sticky sessions keep one client on one server. They don't group all of resort 3's traffic onto one server.
+- **Many subscribers, many servers.** Resort 3 might have watchers on all 4 servers at once, so one update needs to reach several machines.
+- **Membership keeps changing.** Clients connect, disconnect and reconnect to different servers, and servers fail. Any global map of "who is connected where" goes stale.
+- **Moving the aggregation onto the ingest servers just moves the problem.** If B aggregated the swipe itself, B still wouldn't hold Alice's socket on A. B would also only see the swipes the ALB happened to send it, so its top-5 would be wrong.
+
+## Why A1 never hit this
+
+In A1 there was one server, one JVM and one map. The data (here a random timer) and every socket were in the same process, so "who do I push to?" was just a map lookup. A2 separates three things that used to be in one place: where data enters (any ingest server), where it's processed (the consumer), and where the connections live (whichever server each client got).
+
+## The two fixes, in these terms
+
+- **Backplane:** since you can't send the update to the right socket, send it to every server. Each server checks its own local map and pushes to whoever it holds. The cost is that each update is copied once per server, even to servers with no watchers for that resort.
+- **Co-location:** make "where it's processed" and "where the connections live" the same place, by routing all of a resort's swipes and all of its WebSockets to one node. That avoids the extra copies, but each resort is then pinned to one machine, which makes load balancing and failover harder.
+
+Underneath, this is the general rule for stateful connections at scale: the connection is state that can't move, so either the messages go to it (backplane) or you arrange for the work to happen where it is (co-location).
+
+===== USER =====
+plan: client>ALB>tomcat servers>rabbitmq topic exchange>consumer>fanout>servers> websocket. Anything missing here?
+
+===== CLAUDE =====
+The overall shape is right, and it's the backplane design. What's missing is mostly the pieces between the arrows: the queues, the acks, and what each box does with the message. Here's the pipeline with those filled in:
+
+```
+client ──POST──> ALB ──> tomcat (ingest)
+                           │ validate → vertical lookup → eventId → publish (pooled channel)
+                           │ wait for publisher confirm ──> 201 back to client
+                           v
+                  skitrak.exchange (topic)
+                           │ routing key resort.{id}
+                           v
+                  queues resort.1 … resort.10   (durable, reject-publish, DLQ)
+                           │ 1 thread per queue, manual ack
+                           v
+                  consumer: dedupe eventId → add vertical → update TopN
+                           │ changed? → publish snapshot → ack
+                           v
+                  leaderboard.fanout
+                     │          │          │
+                     v          v          v
+                  queue-A    queue-B    queue-C     (one per server, exclusive, auto-delete)
+                     v          v          v
+                  tomcat A   tomcat B   tomcat C  → cache latest per resort → push to local sessions
+```
+
+## Missing pieces
+
+**1. The 201 has to wait for the broker.** If Tomcat returns 201 as soon as `basicPublish` returns, a broker crash loses swipes you already acknowledged. Return 201 only after the publisher confirm, and return 503 if the confirm fails so the client retries. This is what "no swipe loss" actually depends on.
+
+**2. The queues between the topic exchange and the consumer.** The diagram skips them, but they're where the important settings go:
+- `resort.1` … `resort.10`, durable, with persistent messages.
+- `x-overflow: reject-publish`, so a full queue rejects the publish instead of silently dropping the oldest message.
+- A dead-letter queue for messages that keep failing. That's your "failed-delivery retry logic," and it stops one bad message from blocking its resort's queue forever.
+
+**3. Each server needs its own queue on the fanout side.** A fanout exchange doesn't push straight to servers. Each Tomcat declares its own exclusive, auto-delete queue on startup and binds it to `leaderboard.fanout`. If all the servers shared one queue, RabbitMQ would split the messages between them, and each server would get only some of the updates.
+
+These queues can be non-durable with a short TTL. A leaderboard that's a few seconds old is useless, and the next update replaces it anyway.
+
+**4. Snapshot for new subscribers.** A client that connects mid-run sees nothing until that resort's top-5 changes again. The fix is cheap with this design: every server already receives every update, so each one keeps a `latestLeaderboard[resortID]` map and sends it in `@OnOpen`.
+
+**5. Consumer internals and ack order.** "Consumer" has to cover these steps, in this order:
+- One thread per resort queue; this keeps per-resort ordering.
+- Dedupe on `eventId`.
+- Add the vertical and update TopN.
+- If the top-5 changed, publish to the fanout.
+- Ack.
+
+Decide what happens if the fanout publish fails. I'd still ack: the aggregate is the real data, and the leaderboard can be rebuilt from it, so the next change fixes things. Write that decision down.
+
+**6. Throttling the fanout.** Swipes arrive at about 150 per resort per second, and early in a run the top-5 changes almost every time. That means about 1,500 fanout messages per second, each copied to every server. Combining updates per resort (for example, at most one publish every 100–200 ms if anything changed) keeps the backplane small.
+
+**7. Separate connections for publishing and consuming on Tomcat.** Each ingest server now both publishes swipes and consumes the backplane. Use two AMQP connections. When the broker applies flow control it blocks the publishing connection, and you don't want that to stall leaderboard delivery. Your reconnect logic also has to re-declare and re-bind the backplane queue, not just rebuild the channel pool.
+
+**8. Remove A1's synthetic pusher.** The 500 ms `scheduleAtFixedRate` in `LeaderboardEndpoint` has to go, or it will keep sending fake leaderboards alongside the real ones.
+
+**9. Operational pieces the rubric checks:**
+- `/health` on Tomcat for the ALB (you already have this).
+- A health check and auto-restart for the consumer, such as systemd with `Restart=always`.
+- A monitoring script that polls the RabbitMQ management API for queue depth and publish/consume rates, for the screenshots.
+- The load-test client on an EC2 instance in the same region, not your laptop.
+
+## Name it in the design doc but don't fix it
+RabbitMQ is a single point of failure, and the consumer's state is in memory, so a restart loses the running totals. Both are fine for this assignment. Stating them as known limitations shows you understand the design.
+
+===== USER =====
+analyze the 2 connection locality in spec. for each one what do i gain and what do i give up when scaling
+
+===== CLAUDE =====
+Both approaches answer one question: how does an update for resort *r* reach the server holding resort *r*'s WebSocket connections? The **backplane** sends every update to every server. **Co-location** makes sure there's only one server to send to. Everything else follows from that.
+
+## Backplane (fanout to every server)
+
+### What you gain
+- **Servers are interchangeable.** No WebSocket server owns a resort, so the ALB can round-robin freely and any client can land on any server. Adding a fifth server means starting it and registering it with the target group; it binds its queue and starts receiving updates.
+- **Failover is simple.** If a server dies, its clients reconnect (your A1 subscriber already does), the ALB sends them to a healthy server, and that server already has every resort's latest leaderboard cached. Nothing has to be reassigned.
+- **The two tiers scale separately.** If you need more WebSocket capacity, add Tomcats. If you need more aggregation, add consumers. Changing which consumer owns which resort doesn't affect the WebSocket side at all.
+- **The snapshot cache comes for free.** Every server sees every update, so each can answer a new subscriber immediately.
+
+### What you give up
+- **Fanout cost grows with servers × updates,** whether or not anyone on a server is watching. 4 servers means every update is delivered 4 times, and 40 servers means 40. Each extra server adds load to the broker and to every other server's share of the stream.
+- **It scales badly with the number of resorts.** Every server processes every resort's updates. That's fine with 10 resorts, but with 1,000 resorts each server spends most of its backplane work on resorts nobody connected to it is watching.
+  - The usual fix: replace the fanout exchange with a topic exchange keyed on `resort.{id}`, and have each server bind only the resorts its clients are watching (bind on the first subscriber, unbind on the last). This changes broadcast into interest-based routing, at the cost of managing the bindings.
+- **An extra hop.** The path is consumer → broker → server → client instead of consumer → client. That's usually a few milliseconds inside a VPC, but it's on the latency path.
+- **The broker is critical twice.** Ingest and leaderboard delivery both depend on it. If RabbitMQ goes down, the leaderboards freeze as well.
+
+## Co-location (partition by resort)
+
+### What you gain
+- **No duplication.** The consumer that computes resort *r*'s update holds resort *r*'s connections and pushes to them directly. Total work is proportional to the actual updates and subscribers, not multiplied by server count.
+- **Lowest latency.** There's no backplane hop and no extra serialization.
+- **Simpler correctness.** One process owns resort *r* completely: its aggregation state, its ordering and its subscribers. There's no stale or out-of-order update arriving through a second channel.
+
+### What you give up
+- **The resort is the scaling unit, so there's a ceiling.** With 10 resorts, at most 10 nodes can do useful work. A popular resort can't be split across machines, so its node is the bottleneck however many nodes you add.
+- **Routing gets harder.** The ALB has to send `/leaderboard/r` to the specific node that owns *r*. ALB can't hash on a path segment, so you'd write explicit rules (resorts 1–3 → target group A, and so on). Ingest POSTs can still go anywhere, since the queue moves them, but WebSocket routing is now a hand-maintained map.
+- **Failover and rebalancing are expensive.** If a node dies, its resorts lose both aggregation and push until something reassigns them, and that resort's in-memory state has to be rebuilt or moved. Adding a node means reshuffling partitions, which moves aggregation state and also disconnects clients so they reconnect to the new owner. Consistent hashing reduces how much moves, but doesn't remove the problem.
+- **The two tiers are tied together.** Aggregation load and connection load must scale on the same nodes, even when one is heavy and the other is light (for example, many viewers but few swipes).
+
+## Side by side
+
+| As you scale… | Backplane | Co-location |
+|---|---|---|
+| More WebSocket servers | Easy, but each one adds fanout traffic | Limited by the number of resorts |
+| More subscribers | Easy: add servers | Easy only until one resort's node is full |
+| More resorts | Every server does more work (fix: per-resort bindings) | Easy: more partitions |
+| One very popular resort | Its subscribers spread across all servers | One node takes all of it |
+| A node fails | Clients reconnect anywhere, nothing is lost | Resort is down until reassigned and its state rebuilt |
+| Adding or removing nodes | Just register with the ALB | Rebalance state and connections |
+| Latency | One extra broker hop | Direct |
+
+**Overall:** the backplane spends extra messages to make the WebSocket servers stateless. Co-location saves those messages but makes the servers stateful.
+
+## For this assignment
+With 10 resorts and up to 4 servers, the backplane's extra cost is tiny. With throttling at about 5–10 updates per resort per second, that's at most about 100 fanout messages per second, or about 400 deliveries across 4 servers. That's trivial next to the ~1,500 swipes per second the broker already handles. Meanwhile, co-location would fight the parts the rubric grades: even ALB distribution, sticky-session behavior and failover.
+
+So choose the backplane. For the design doc, put the weakness in your own words: fanout cost grows with servers × updates, and per-resort topic bindings are how you'd remove it at larger scale. Naming the cost and its fix is the "sound solution" part of the rubric.
+
+===== USER =====
+ok i chose the backplane. main reason for me is the servers stay stateless
+next decision, what carries the backplane: rabbitmq fanout exchange or redis pubsub? .give me the tradeoffs of both
+
+===== CLAUDE =====
+The point that matters most: **the backplane carries snapshots, not events.** Each leaderboard message replaces the previous one. Losing an intermediate update costs nothing as long as the next one arrives. So the biggest difference between the two options, whether messages wait in a queue or are dropped, matters much less here than it would for swipes. That moves the decision to operational cost and failure isolation.
+
+## RabbitMQ fanout exchange
+
+### What you gain
+- **No new infrastructure.** The broker is already running. You reuse the same client library, connection code, reconnect logic and management UI. It's one more exchange and one queue per server.
+- **Short-term buffering.** Each server has its own queue, so a server that pauses for a moment (a GC pause, slow WebSocket writes) catches up instead of being disconnected. Cap it with TTL and max-length so it never builds up stale snapshots.
+- **Interest-based routing later.** Changing to a topic exchange with per-resort bindings is the same API you already use.
+- **One place to monitor.** Backplane queue depth and rates show up next to your ingest queues, which is handy for screenshots.
+
+### What you give up
+- **Shared failure domain.** Ingest and leaderboards go through the same broker. Under the 1M stress test, backplane traffic competes with about 1,500 persistent swipes per second, and if RabbitMQ applies flow control or crashes, both paths stall together. One single point of failure covers everything.
+- **More moving parts per message.** Every message goes through exchange routing, enqueue into a queue per server, and a deliver/ack step. That's heavier than needed for fire-and-forget snapshots, although still fast enough at your volume.
+- **Queues to manage.** Each server declares an exclusive, auto-delete queue and binds it, and has to redeclare and rebind on every reconnect. Miss that step and the server silently stops getting updates.
+
+## Redis pub/sub
+
+### What you gain
+- **Separate failure domain.** Leaderboard traffic never touches the swipe broker. A RabbitMQ problem stalls ingest, but the leaderboards still serve their last state, and a Redis problem never slows ingest.
+- **Simple and fast.** `PUBLISH leaderboard:3 <json>` / `SUBSCRIBE leaderboard:*`. There are no queues, bindings or acks, and delivery takes well under a millisecond.
+- **It fits your stateless goal better.** The consumer can do `SET leaderboard:3 <json>` alongside each `PUBLISH`. A new subscriber, or a server that just restarted, reads the current snapshot from Redis. With RabbitMQ, a server's snapshot cache only exists in its own memory: a fresh server has nothing until each resort's next update. With Redis, the servers keep no state that can't be rebuilt.
+
+### What you give up
+- **At-most-once delivery.** A server that's disconnected while a message is published never gets it. A slow subscriber gets disconnected by Redis's output buffer limit for pub/sub clients. With snapshots this is mostly harmless (the next update fixes it), but your reconnect has to resubscribe and re-read the snapshot with `GET`, or that server stays stale until the next change.
+- **New infrastructure and code.** That means another EC2 instance (or ElastiCache) to deploy, monitor and explain, plus a new client library. Subscribing blocks its connection (in Jedis, for example), so you need a dedicated subscriber thread and connection, and you have to write reconnect logic again, separate from your RabbitMQ code.
+- **Less visibility.** There's no queue depth to look at. "Subscribers not updating" is harder to debug, because nothing records what was sent and missed.
+
+## Side by side
+
+| | RabbitMQ fanout | Redis pub/sub |
+|---|---|---|
+| New infrastructure | None | Redis instance and client library |
+| Failure isolation from ingest | Shared broker | Separate |
+| Slow or disconnected server | Buffered in its queue | Message dropped or client disconnected |
+| Snapshot for new or restarted server | In-memory cache only | `SET`/`GET` in Redis |
+| Latency | A few ms | Under 1 ms |
+| Reconnect work | Redeclare queue and rebind | Resubscribe and `GET` snapshots |
+| Observability | Management UI, queue depth | Very little |
+
+## My lean
+For this assignment, choose **RabbitMQ fanout**. Redis's main advantages are isolation and a central snapshot, and both cost a new system plus a second set of reconnect code. RabbitMQ's main weakness, the shared failure domain, is real but stays theoretical at 10 resorts and about 100 updates per second.
+
+Redis would be the better choice if your 1M stress test shows backplane traffic slowing ingest, for example publish rates dropping or flow control kicking in. That's measurable, so you can start with RabbitMQ and point to the data if you switch.
+
+If server statelessness is the principle you want to defend in the design doc, there's a case for Redis: `SET`+`PUBLISH` keeps the snapshot outside the servers. With RabbitMQ, explain that each server's cache can be rebuilt from the next update, so losing it is harmless.
+
+===== USER =====
+chose rabbitmq fanout because i dont want a second system with its own reconnect code
+you said with rabbitmq a fresh or restarted server has an empty cache until every resort updates again and the consumer keeps all the totals in memory too. so where does the real state live in this design
+
+===== CLAUDE =====
+The only real state in this design is in the consumer's RAM. Everything else is either temporary or can be rebuilt from the consumer. Choosing a backplane made the servers stateless by moving all the state into the consumer.
+
+## Where each piece of state lives
+
+| State | Where | Can it be rebuilt if lost? |
+|---|---|---|
+| Skier totals (`skierVertical`) | Consumer RAM | **No**, it's the only copy |
+| Per-resort TopN | Consumer RAM | Yes, from the totals, which are themselves lost on a consumer crash |
+| Dedupe set (`eventId`s) | Consumer RAM | **No** |
+| Swipes not yet acked | RabbitMQ `resort.*` queues, on disk | Durable until acked |
+| Snapshot cache | Each Tomcat's RAM | Yes, from the consumer's next update |
+| WebSocket sessions | Each Tomcat | Clients reconnect |
+| Channel pools, connections | Each process | Recreated on restart |
+
+## The problem: an ack is the point where durability ends
+A swipe is stored durably only from publish until ack. In your current plan the consumer acks right after updating its in-memory maps, and RabbitMQ then deletes the message. A classic queue is a buffer, not a log, so once acked the swipe exists nowhere except as a number in the consumer's heap.
+
+So when the consumer crashes or restarts:
+- Unacked messages, at most your prefetch window per queue, are redelivered. That part works.
+- **Every acked swipe's contribution is gone.** Totals, TopN and the dedupe set all restart empty.
+- The consumer then starts counting new swipes from zero, and the servers broadcast a leaderboard built from only part of the data. **Nothing raises an error.** A crash would at least be visible; this is a quietly wrong answer, which is worse.
+
+This also qualifies "no swipe loss": every swipe is delivered, but its effect on the totals can still be lost. Keep the delivery guarantee and the durability of the totals separate in your doc.
+
+## Ways to make it durable, in increasing cost
+
+**1. Accept it and document it.** A consumer restart resets the day's standings. This is reasonable for the assignment, as long as you say it plainly and don't claim the consumer is fault-tolerant.
+
+**2. Checkpoint, and ack only after the checkpoint.** Every N messages or T seconds, write the totals and the dedupe set to disk (or S3), and only then ack everything since the last checkpoint. On restart, load the checkpoint; RabbitMQ redelivers whatever wasn't acked, and the dedupe set drops anything already counted.
+- This is how stream processors like Flink do it, and it gives the spec's "batch ack size" parameter a real purpose.
+- **The cost:** the number of unacked messages grows to a full checkpoint interval, so prefetch has to be large enough to cover it. Recovery also replays that whole interval.
+
+**3. Keep a replayable log.** Use RabbitMQ streams (`x-queue-type: stream`, available since 3.9) instead of classic queues. Messages stay after being read, so a restarted consumer rebuilds its state by replaying from the start of the day. It's still the same broker, but the model is different: offsets instead of acks, and the consumer code changes.
+
+**4. Move the state into an external store.** Redis or DynamoDB with an atomic "if this `eventId` is new, add the vertical" operation (a Lua script, or a conditional write). The consumer becomes stateless as well. But that brings back the second system you just decided against, plus a network round trip for every swipe.
+
+## The server-side gap is easier
+A restarted Tomcat has an empty snapshot cache. Fix it by having the consumer republish every resort's current snapshot on a timer (for example, every 5 s), in addition to the change-driven updates. That's 10 messages per tick, and a fresh server is complete within one tick. It uses only the fanout you already have, with no new mechanism.
+
+## What I'd do for the assignment
+Use option 1 plus the periodic republish, and write the design doc in these terms: "The ingest and WebSocket tiers are stateless; the consumer is the single stateful component, and its state is in memory. A consumer restart loses accumulated totals. At scale I'd fix this with ack-after-checkpoint (option 2) or a stream queue (option 3)."
+
+That turns a hidden weakness into a stated tradeoff, which is what the "scalability considerations" points reward. Option 2 is the one to build if you want to go further, since it's mostly a change to when you ack plus a file write.
+
+===== USER =====
+keep your answer short. too long to read
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+Got it, I'll keep answers short from now on. Here's the last one, condensed:
+
+**The real state lives only in the consumer's RAM:** skier totals, TopN and the dedupe set.
+
+- RabbitMQ holds a swipe only until it's acked, and then deletes it.
+- Server caches and WebSocket sessions can be rebuilt, so losing them is fine.
+- **The risk:** if the consumer restarts, all totals are lost, and the leaderboard silently restarts from zero.
+
+**For the assignment:** accept that and state it in the design doc. Also have the consumer republish every resort's snapshot every ~5 s, so a restarted server fills its cache quickly.
+
+**At larger scale:** write a checkpoint of the state to disk and ack only after it's saved, or use a RabbitMQ stream queue so the consumer can rebuild by replaying.
+
+===== USER =====
+ok i accept that. spec wants TTL and queue limits but also no swipe loss, and those conflict with each other. when a queue is full should it drop old messages or reject new ones? analyze both options and what the client sees
+
+===== CLAUDE =====
+**Reject new messages** (`x-overflow: reject-publish`). Dropping old ones loses swipes the client was already told were saved.
+
+**Drop old messages (`drop-head`, the default)**
+- **What the client sees:** a 201. The swipe is deleted later, and the client is never told.
+- **Result:** silent loss of swipes that were already acknowledged, which breaks "no swipe loss."
+
+**Reject new messages (`reject-publish`)**
+- **What the client sees:** the broker rejects the publish, your server returns 503, and the A1 client retries with backoff (up to 5 times). If every retry fails, the client counts the swipe as failed.
+- **Result:** nothing is lost silently. A full queue slows the producers down instead (backpressure).
+- **Catch:** this only works with publisher confirms. Without them, the rejected message is silently discarded.
+
+**TTL has the same problem:** expired messages are also dropped silently. Set a generous TTL and add a dead-letter exchange, so anything that expires goes to a dead-letter queue instead of disappearing.
+
+**Setup:** `reject-publish` + publisher confirms + 503 on rejection + TTL with a dead-letter exchange.
+
+**For the design doc:** the limit only acts as a safety valve. Your queue-depth target is under 1,000 messages, so set the limit well above that (for example 100K). It should only trigger if the consumers fall far behind.
+
+===== USER =====
+chose reject-publish+confirms,max length 100k, long ttl with a dlq. overload should show up as client failures
+
+===== CLAUDE =====
+That works. Overload will show up as client retries first, and as failures only if all 5 retries are rejected. A few things to get right when you build it:
+
+- **Declare the queue arguments once, before anything else.** RabbitMQ won't change the arguments of an existing queue. Redeclaring it with different ones fails with `PRECONDITION_FAILED`, so delete the old queues first.
+- **Put a timeout on the confirm wait.** If the broker stalls, Tomcat threads block forever. On timeout, return 503.
+- **Retry only 503s.** Make sure the client doesn't retry 400s.
+- **Report retries as well as failures.** In moderate overload the retries succeed, so failures stay at 0 while retries climb. That number is your overload signal.
+- **Watch the DLQ.** Nothing consumes it, so add its depth to your monitoring script. If it's non-zero, swipes expired.
+
+===== USER =====
+The spec requires a channel pool with one connection. How large should the pool be relative to tomcat's 200 threads
+
+===== CLAUDE =====
+Size the pool by how many publishes happen at the same moment, not by Tomcat's 200 threads. **Start at about 30–50 channels and tune from there.**
+
+**Why it's smaller than 200**
+- A thread holds a channel only while publishing and waiting for the confirm. Inside AWS that's roughly 2–5 ms with persistent messages, much less than the whole request.
+- By Little's Law, channels in use ≈ publish rate × hold time. At 5,000/s × 5 ms, that's about 25.
+- Tomcat rarely has all 200 threads busy anyway. Busy threads on one server ≈ your client threads ÷ number of servers (128 ÷ 4 = 32).
+
+**How to tune it**
+- Measure how long threads wait to borrow a channel. If waits are near 0, the pool is big enough. If they're growing, increase it.
+- Test 10, 25, 50 and 100, then report the throughput curve. It's a cheap result for the tuning section.
+- Put a timeout on borrowing too. If it runs out, return 503, the same as a confirm timeout.
+
+**The ceiling:** all channels share one TCP connection. At some point that connection is the limit, and adding channels stops helping. You'll see it as throughput levelling off while borrow waits stay near 0.
+
+===== USER =====
+I will start with 40 channels with a borrow timeout that returns 503. Implement the pool with one connection, borrow/return, and replacement
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+Pool is written; now adding a pom and tests that use a fake broker (Docker isn't running, so no real RabbitMQ locally).
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+I wrote the pool in [ChannelPool.java](src/main/java/ChannelPool.java). All 6 tests pass against a fake broker in [ChannelPoolTest.java](src/test/java/ChannelPoolTest.java). It hasn't run against real RabbitMQ yet, because Docker isn't running on your machine.
+
+**How it works**
+- **One connection, channels pre-created:** each channel is put in confirm mode when it's created, and none is opened per publish.
+- **Borrow:** waits up to your timeout, then throws `PoolUnavailableException`, which your servlet maps to 503. While the connection is down, it fails right away instead of tying up request threads.
+- **Return:** a dead channel (confirm nack or timeout, or a channel error) is replaced, so the pool stays at 40. A channel from an old connection is thrown away instead of going back in the pool.
+- **Reconnect:** when the connection drops, a background thread retries with backoff (1 s, doubling up to 30 s), then refills the pool with 40 new channels.
+- **The library's own auto-recovery is turned off,** so this class does all the reconnecting, as the spec asks.
+
+**Using it with 40 channels**
+```java
+ChannelPool pool = ChannelPool.forBroker(host, 5672, user, pass, 40, borrowTimeoutMs);
+pool.init();   // in contextInitialized; pool.close() in contextDestroyed
+```
+Always call `returnChannel` in a `finally` block, even after an exception. Publishing and waiting for the confirm are shown in the class comment.
+
+The tests cover reusing channels, the borrow timeout, replacing a dead channel, reconnecting after a drop, failing fast while the broker is down, and 64 threads never sharing a channel. A real-broker test would also check heartbeat detection and an actual connection drop.
+
+If you start Docker Desktop, should I run that test against a local RabbitMQ container?
+
+===== USER =====
+skip the Docker test. a problem is if the publish succeeds but the confirm times out, it return 503, the client retries and the same swipe gets a new eventId. What are the options to fix this,
+
+===== CLAUDE =====
+The underlying issue: a confirm timeout means "unknown," not "failed." The swipe may already be in the queue. The only fix is for a retry to carry the same id as the first attempt, so the consumer's dedupe can recognize it.
+
+**1. The client generates the `eventId` (recommended)**
+- `SwipeEvent` creates a UUID once and sends the same one on every retry, in the body or an `Idempotency-Key` header. The server passes it through instead of making a new one.
+- This catches every duplicate retry, at the cost of a small change to your A1 client.
+- **Cost:** the server trusts ids from the client. That's fine for this assignment; in a real system you'd validate the format or scope ids per client.
+
+**2. Derive the id from the swipe itself**
+- `eventId = hash(resort, day, skier, lift, time)`. You can argue a skier can't ride the same lift twice in the same minute, so this combination is a natural key.
+- **Cost:** your generator is random, so two different swipes can produce the same id and one gets dropped. Roughly 9 such false duplicates per 500K swipes.
+
+**3. Accept it and document it**
+- Duplicates only happen when a confirm times out, so the count equals your confirm timeouts. Report that number as an upper bound on the error.
+
+**Choose option 1.** Your dedupe set already keeps ids much longer than the client's ~1.5 s retry window, so no other change is needed.
+
+===== USER =====
+chose 1 and also count confirm timeouts on the server as in option 3 so I can report how often unknown case happen
+
+===== CLAUDE =====
+That covers it. Two additions make the numbers mean more:
+
+- **Count timeouts and nacks separately.** A nack means the broker definitely didn't store the swipe, so a retry can't create a duplicate. Only timeouts are the "unknown" case. Expose both counters on `/health` or a `/metrics` endpoint so your monitoring script can collect them.
+- **Count dedupe hits in the consumer.** Total consumer dedupe hits should be close to total server confirm timeouts. If they match, that's evidence the client-side `eventId` is catching every retried duplicate. It's a good line for the test-results section.
+
+===== USER =====
+where should serverId come from and should health return 503 when rabbitMQ is down? If this is the case, all servers become unhealthy together and the ALB has no targets.
+
+===== CLAUDE =====
+**serverId:** use the EC2 instance ID, read once at startup from the instance metadata service (IMDSv2). It stays the same across Tomcat restarts and matches the target IDs in the ALB console, so you can match queue messages to the ALB's request-distribution metrics. Fall back to the hostname when running locally.
+
+**Health: no, don't return 503 when the broker is down.** `/health` should only answer "is this server working," not "is everything it depends on working."
+
+- RabbitMQ is shared by all servers. If health checked it, a broker outage would mark every target unhealthy at once.
+- That wouldn't empty the ALB, though. When all targets are unhealthy, the ALB "fails open" and sends traffic to all of them anyway. So health checks would just stop meaning anything during the outage.
+- The broker outage is already handled per request: borrow fails fast with 503, and the client retries.
+
+**Do this instead:** return 200 while Tomcat is up, and put the broker state in the response body, e.g. `{"status":"UP","broker":"DOWN"}`. The ALB ignores the body, and your monitoring script can still see the broker state.
+
+===== USER =====
+I agreed. Implement the server side: 1.ServletContextListener that reads the instance id and creates the pool 2.SkierServlet with the vertical lookup and confirmed publish with 201 for ack and 503 otherwise
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+Server code is written; now adding tests for the servlet's 201/400/503 paths.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+The server side is written, all 12 tests pass against the fake broker, and the WAR builds. Two things are needed before you deploy it:
+
+- **The lift table:** copy the starter repo's lift table into `src/main/resources/lift-verticals.csv` as `liftID,vertical` lines. The server won't start without it, so it can't run with made-up values. The tests use a made-up table that isn't packaged into the WAR.
+- **The client:** the A1 client must send a UUID `eventId` in the body and reuse it on retries. Requests without one get a 400.
+
+**What I added**
+- [AppContextListener.java](src/main/java/AppContextListener.java) gets the server ID from the `SERVER_ID` environment variable, else the EC2 instance ID, else the hostname. It loads the lift table, then creates and starts the pool (40 channels by default). Settings like the broker address come from environment variables. If RabbitMQ is down at startup, Tomcat still starts and requests get 503 until it reconnects.
+- [SkierServlet.java](src/main/java/SkierServlet.java):
+  - **201:** the broker confirmed the swipe.
+  - **400:** invalid request, including a resort above 10 (no queue exists for it, so the broker would accept the message and then drop it), a lift outside 1–40, or a bad `eventId`.
+  - **503:** no free channel, a nack, or a confirm timeout. Each case has its own counter.
+- [Topology.java](src/main/java/Topology.java) declares the exchange, the 10 queues (100K limit, reject-publish, 1 h TTL) and the dead-letter queue every time the pool connects. The consumer can reuse it.
+- [HealthServlet.java](src/main/java/HealthServlet.java) always returns 200, with the broker state and the counters in the response body.
+- I added a startup hook and `start()` to the pool so it declares the topology and can start while the broker is down.
+
+Not included yet: the backplane side of `LeaderboardEndpoint`.
+
+===== USER =====
+next is the backplane of LeaderboardEndpoint. each server needs its own queue on leaderboard.fanout. should it be durable?  i guess a dead server does not need old snapshots. analyze
+
+===== CLAUDE =====
+Your guess is right. Make each server's queue **non-durable, exclusive and auto-delete**. The design depends on two facts: the snapshots go stale quickly, and the consumer republishes every resort every ~5 s.
+
+**Why not durable**
+- A dead server's durable queue stays on the broker and keeps filling with no one reading it, until it hits its length limit. Every replaced instance or scale-down leaves another one behind, wasting broker memory.
+- A restarted server would first work through a backlog of stale snapshots and push outdated leaderboards to its clients before catching up.
+
+**What exclusive + auto-delete gives you**
+- The queue is deleted automatically when the server's connection closes, so a crashed server leaves nothing behind.
+- **The cost:** a short network blip also deletes it, and updates sent during that gap are lost. That's fine: on reconnect, redeclare and rebind the queue, and the next 5 s republish fills in the gap. Your reconnect code must include that redeclare-and-rebind step.
+
+**Other settings for this queue**
+- **Let RabbitMQ name it** (`amq.gen-…`). If you use a fixed name like `leaderboard.<serverId>`, a fast reconnect can fail with `RESOURCE_LOCKED`, because the broker hasn't yet noticed the old connection is dead (it waits for the heartbeat timeout). You can still tell servers apart in the management UI by connection name.
+- **Here, drop the oldest messages** (`x-overflow: drop-head`) with a small max length (~1,000) and a TTL of ~5 s. It's the opposite of your swipe queues, and for a good reason: for snapshots the newest wins, so the oldest is the right thing to throw away.
+- **Use auto-ack and non-persistent messages.** No ack round-trips and no disk writes; a lost snapshot is replaced by the next one.
+- **Use a separate connection** from the publish pool, as decided earlier.
+
+**For the design doc:** swipes are events, so their queues are durable and reject when full. Leaderboards are snapshots, so their queues are temporary and drop the oldest. Same broker, opposite settings, because the data is different.
+
+===== USER =====
+agreed on the queue setting. the server code is too complicated. simplify what's already written: fewer classes, no features beyond the spec. Then implement the backplane side of LeaderboardEndpoint in the same style.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+I simplified the server and added the backplane to `LeaderboardEndpoint`. All 14 tests pass against the fake broker and the WAR builds. Nothing has run against a real RabbitMQ yet.
+
+**What's left:** 6 main classes (606 lines), down from 10 classes plus 3 nested types.
+- I removed `Topology`, `LiftVerticals`, `PublishMetrics` and `SwipeMessage`. The queue setup moved into [AppContextListener.java](src/main/java/AppContextListener.java). The lift table, message building and two counters (`confirmTimeouts`, `nacks`) moved into [SkierServlet.java](src/main/java/SkierServlet.java).
+- [ChannelPool.java](src/main/java/ChannelPool.java) now matches the spec's shape: `init()`, `borrowChannel()` (returns `null` on timeout or broker down, which becomes a 503), `returnChannel()`, and one reconnect thread.
+
+**Two things now behave differently:**
+- If RabbitMQ is down when Tomcat starts, the app fails to deploy instead of starting and retrying.
+- Queues are declared once at startup only. That's safe because they're durable and survive a reconnect.
+
+**Backplane** ([LeaderboardEndpoint.java](src/main/java/LeaderboardEndpoint.java)):
+- **Queue:** each server gets its own queue on `leaderboard.fanout` with the settings we agreed. It's named by RabbitMQ, exclusive and auto-delete, drops the oldest message when full (max 1,000), has a 5 s TTL, and uses auto-ack.
+- **Pushing:** each snapshot goes to this server's sessions for that resort, and a new subscriber gets the latest snapshot right away. A send that would overlap the previous one to the same client is skipped, since the next snapshot replaces it. The A1 fake-data timer is gone.
+- **Reconnecting:** this connection uses the RabbitMQ library's built-in recovery, which recreates the queue under a new name, rebinds it and resumes consuming. The pool reconnects itself because the spec asks for that; here, writing the same logic again would only add code. Put that reasoning in your AI_USAGE notes.
+
+**What the consumer must match:**
+- Declare `leaderboard.fanout` as a durable fanout exchange. Different settings will fail the declare.
+- Publish snapshots as JSON that includes `"resortID"`.
+
+**Still needed before deploying:** the real lift table in `src/main/resources/lift-verticals.csv`, and the client sending an `eventId`.
+
+===== USER =====
+for consumer design what does the per-resort ordering requirement actually protect, the totals or only the intermediate leaderboards? I want to understand it before choosing a threading model.
+
+===== CLAUDE =====
+Mostly the intermediate leaderboards, not the totals.
+
+**Totals don't need ordering**
+- Adding numbers gives the same result in any order. If every swipe is applied exactly once, the final totals and the final top-N are identical whatever order they arrive in.
+- Dedupe doesn't depend on order either, since it only checks whether an `eventId` was already seen.
+
+**What ordering actually protects**
+1. **Broadcasts don't go backwards.** If two threads process the same resort, a thread can finish computing an older top-N after a newer one and publish it last. Clients then see the standings jump back. For snapshots, that's the visible bug.
+2. **One writer per resort.** This is the bigger practical benefit. With one thread per resort, `TopN` and the skier totals for that resort need no locks. With several threads, you'd need atomic updates and a lock on each resort's `TopN`.
+
+**What it doesn't give you:** the real order the swipes happened in. Queue order is arrival order, which several ingest servers and client retries mix up, and a redelivered message also arrives out of place. So "ordered" only means "processed in the order the queue handed them out."
+
+**What this means for threading**
+- Ordering isn't strictly required for correctness. You could run several threads per resort with atomic merges, a lock on `TopN`, and a version number in each snapshot so servers drop older ones. That's more code for little gain.
+- **One thread per resort queue** meets the spec, needs no locks, and keeps broadcasts in order. The cost is a ceiling of 10 aggregation threads, so the 20/40/80-thread tests should show no improvement. Predict that in the design doc.
+
+===== USER =====
+I will use one consumer per resort queue. one thing I need to understand first,basicconsume callbacks run on the connection's own thread pool not on my threads. how do i know a resort's messages are really handled by one thread at a time?
+
+===== CLAUDE =====
+The guarantee is **per channel**: the Java client never runs two callbacks for the same channel at the same time, and runs them in delivery order. They can run on different threads from the pool over time, just never overlapping. So "one thread at a time per resort" holds only if each resort has its own channel and only one consumer.
+
+**What keeps it true**
+- **One channel per resort queue,** with one `basicConsume` on it.
+- **Don't consume the same queue twice.** Two consumers on `resort.3`, whether on two channels or in two processes, get messages round-robin and run in parallel.
+- **Don't hand the work to another executor** from inside the callback. Do the aggregation and the ack in the callback itself.
+
+**What can quietly break it**
+- **A second consumer instance.** If you start another consumer process (for failover or scaling), it also consumes `resort.3`. Fix: add `x-single-active-consumer: true` to the queue arguments, so the broker delivers to one consumer only and the other takes over if it dies. Arguments can't change on an existing queue, so add it to the server's queue declaration too, and delete the old queues first.
+- **Thread pool size.** The callback pool defaults to 2 × CPU cores. With 10 channels on a small instance, resorts wait for each other. Pass your own executor with 10 threads: `factory.newConnection(Executors.newFixedThreadPool(10))`.
+
+**How to check it**
+In the callback, keep an `AtomicInteger` per resort: increment it on entry and decrement it on exit. If the value after incrementing is ever above 1, count a violation. Run the load test and report 0 violations. That's evidence in your doc, not just a claim.
+
+===== USER =====
+the competing consumers pattern suppose to have no ordering guarantee. My design is that one consumer per resort queue, so order is kept but one resort cannot scale past one thread. Is that the right way to describe the tradeoff?
+
+===== CLAUDE =====
+Almost. You've described the cost for one resort; also state the cost for the whole system and give the pattern its name.
+
+**Refinements**
+- **Name it.** Your design is *partitioned consumers*: competing consumers across partitions (resorts), with a single consumer inside each partition. It's the same model as Kafka partitions.
+- **The ceiling applies to the whole system, not just one resort.** Total parallelism is capped at the number of partitions, which is 10. That's why 20/40/80 consumer threads won't help.
+- **Skew.** A busy resort is limited to one thread no matter how idle the others are. Your generator spreads swipes evenly, so you won't see this in tests, but name it.
+- **What "order" means.** It's the order messages arrived in the queue, not the order the swipes actually happened.
+
+**The way out, if you needed one:** split into finer partitions, for example resort plus a hash of the skier ID. Per-skier order and the totals still work, but each resort's top-N is then spread over several partitions and has to be merged, which means more code.
+
+**One sentence for the doc:**
+> "Partitioned consumers: one consumer per resort queue gives ordered, lock-free processing within a resort, at the cost of parallelism capped at the number of resorts (10) and no way to scale a single busy resort."
+
+===== USER =====
+implement the consumer skeleton as a plain Maven jar: one channel per resort queue, manual ack, work done inside the callback, executor size from config. keep it simple.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+The consumer skeleton is in [ConsumerApp.java](src/main/java/ConsumerApp.java). It builds into a runnable jar (`java -jar target/skitrak-consumer.jar`), but I haven't run it, because there's no broker locally.
+
+**What it does**
+- **One channel and one consumer per resort queue.** All work and the ack happen inside the callback.
+- **Callback threads:** the pool's size comes from `CONSUMER_THREADS` (default 10). `PREFETCH` sets how many unacked messages each channel holds (default 50).
+- **Manual ack after `process()` succeeds.** On failure it nacks without requeue, so the message goes to `skitrak.dlq`.
+- **Ordering evidence:** it logs `orderingViolations` every 10 s along with the processed count and rate. That number should stay 0.
+- **Graceful shutdown:** a shutdown hook closes the connection, and unacked messages are redelivered later.
+
+**Things to know**
+- `process()` is a stub. Dedupe, totals, top-N and the broadcast still need to be written.
+- Failures go straight to the dead-letter queue with no retry. The spec's "failed-delivery retry logic" isn't covered yet.
+- Reconnection uses the library's built-in automatic recovery, the same approach as the backplane.
+- The queue declarations are copied from the server and must stay identical in both places.
+
+===== USER =====
+for process(): check eventId, add vertical to the skier total, update top-N, ack. if the consumer crashes between any two steps, can a swipe be lost or counted twice?
+
+===== CLAUDE =====
+Not for a single swipe, because a crash wipes all of the consumer's memory at once. The real risk is an exception partway through while the process keeps running.
+
+**If the process crashes, at any step**
+- The dedupe set, the totals and TopN are all in RAM, so they disappear together. A crash can't leave the swipe marked as seen with its vertical missing, or the reverse.
+- The message wasn't acked, so RabbitMQ redelivers it. The restarted consumer counts it once, from an empty state.
+- What does get lost is every swipe acked before the crash. That's the in-memory limitation you already accepted, not a problem with the order of steps.
+
+**If the connection drops but the process keeps running**
+- An ack can get lost after the work was done. The message is then redelivered, dedupe recognizes the `eventId`, and you just ack it. This is exactly the case dedupe exists for.
+
+**The dangerous case: an exception while the process stays up**
+- If you mark the `eventId` as seen and the vertical step then throws, the message is nacked (to the DLQ) or retried. Either way the retry is skipped as already seen, so **the swipe is lost.**
+- If you add the vertical first and something then throws before the id is marked, the retry adds it again, so **the swipe is counted twice.**
+
+**Fix: do everything that can fail before changing any state**
+1. Parse and validate (missing fields, bad numbers). This can throw, and nothing has changed yet.
+2. Already seen → ack and return.
+3. Mark it seen, add the vertical, update TopN. These are plain in-memory operations that can't throw.
+4. Ack. If the ack fails, redelivery plus dedupe covers it.
+5. Broadcast if the top-N changed. A failed broadcast isn't a reason to nack, since the next one replaces it.
+
+One thread per resort makes step 3 safe without locks, because nothing else touches that resort's state mid-update.
+
+===== USER =====
+for idempotence keys can be discarded after a ttl. how long should I keep an id here, and give me the simplest way to implement the expiry
+
+===== CLAUDE =====
+Keep each id for **1 hour**, the same as the queue's message TTL. That's the only limit you can actually guarantee.
+
+**Why 1 hour**
+- **Client retry:** a retried copy arrives at most about 8 s after the original (5 retries, plus the confirm and borrow timeouts).
+- **Redelivery after a lost ack:** up to about 30 s, the heartbeat timeout plus reconnecting.
+- **The guarantee:** a message older than the 1 h TTL gets dead-lettered and never reaches the consumer. So no copy can show up more than 1 hour after the original. The shorter numbers are typical cases; the TTL is the real limit.
+- **Memory:** at your scale it's fine. 1M ids is roughly 100–150 MB as `String`s. Your test runs finish well inside an hour, so in practice nothing expires during a run.
+
+**Simplest way to expire them: two sets that rotate**
+```java
+// One per resort. Only that resort's thread touches it, so no locks.
+class SeenIds {
+    private static final long TTL_MS = 3_600_000;
+    private Set<String> current = new HashSet<>();
+    private Set<String> previous = new HashSet<>();
+    private long rotatedAt = System.currentTimeMillis();
+
+    /** True if new (and records it), false if already seen. */
+    boolean add(String eventId) {
+        long now = System.currentTimeMillis();
+        if (now - rotatedAt > TTL_MS) {   // drop everything older than one TTL period
+            previous = current;
+            current = new HashSet<>();
+            rotatedAt = now;
+        }
+        return !previous.contains(eventId) && current.add(eventId);
+    }
+}
+```
+- There are no per-id timestamps and no cleanup thread. Each id stays between 1 and 2 hours, which is never less than the TTL.
+- **The cost:** up to two hours of ids in memory, and expiry happens in one batch instead of gradually. Neither matters here.
+- **Use it as step 2 of `process()`:** `if (!seen.add(id)) { ack; return; }`. That both checks and records the id in one call, matching the order we settled on: everything that can fail first, then the changes to state.
+
+===== USER =====
+use the two rotating sets with a 1 hour ttl. Implement process() above order: validate, seen check, add vertical to the skier total in a ConcurrentHashMap with key resort:day:skier. keep it simple.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+`process()` is done in [ConsumerApp.java](src/main/java/ConsumerApp.java), and all 4 tests in [ProcessTest.java](src/test/java/ProcessTest.java) pass. Still not run against a real broker.
+
+**What it does, in order**
+1. **Validate:** parse the JSON and check the fields. It also checks that `resortID` matches the queue the message came from. Anything wrong throws, which nacks the message to the DLQ before any state has changed.
+2. **Seen check:** a separate `SeenIds` per resort (two rotating sets, 1 h). A duplicate is skipped, still acked, and counted in `duplicates`.
+3. **Add the vertical:** `skierVertical.merge("resort:day:skier", vertical, Long::sum)`.
+
+The callback acks after `process()` returns. The 10 s log line now includes `duplicates`, which you can compare with the servers' `confirmTimeouts`.
+
+The tests cover adding verticals, a redelivered swipe counted once, separate totals per day and per resort, and invalid messages leaving no state behind. A rejected message also doesn't record its id, so a valid copy still counts.
+
+Still TODO: top-N and the broadcast.
+
+===== USER =====
+Implement the top-n per resort and the broadcast. keep the top 10 by total vertical, detect whether it changed, and publish the latest snapshot to leaderboard.fanout at most every 200 ms per resort, and a republish every 5 s. Keep it simple.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Read]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+I added the top 10 per resort and the broadcast. All 10 consumer tests pass and the jar builds. Still not run against a real broker.
+
+**Top 10** ([TopN.java](consumer/src/main/java/TopN.java))
+- There's one list per `resort:day`, updated only by that resort's thread. It reports a change when someone enters or leaves the list, the order changes, or a listed skier's total changes.
+- Totals only increase, so a skier outside the list gets in only by beating 10th place. On a tie, the skier already in 10th keeps the spot.
+
+**Broadcast** ([ConsumerApp.java](consumer/src/main/java/ConsumerApp.java))
+- When the top 10 changes, the resort's thread stores an immutable copy as the "pending" board for that resort.
+- One broadcaster thread runs every 200 ms and publishes each resort's newest pending board. So each resort sends at most one snapshot per 200 ms, and if several changes happen in between, only the last one is sent.
+- Every 25th tick (5 s), it republishes every resort's latest board, even if nothing changed.
+- Snapshots use the same JSON shape as A1, plus `dayID`. `serverTimestamp` is set when the snapshot is published, so the A1 client's push-latency numbers still work. One difference: `skierID` is now a string.
+- Publishing uses its own channel with no confirms and non-persistent messages. A failed publish is just logged, since the next snapshot replaces it.
+
+**One limit:** boards are kept per `resort:day`, but the servers send everything for a resort to the same subscribers. If you sent swipes for two days at once, subscribers would see the two days' boards alternating. Your client uses a single `dayID`, so this won't come up in tests.
+
+===== USER =====
+The spec asks for failed-delivery retry logic, but failures now go straight to the dlq. give suggestion on how to handle this
+
+===== CLAUDE =====
+First split failures by whether retrying could help. Retries only make sense for temporary failures.
+
+**Where failures come from in your pipeline**
+- **Bad messages** (unparseable, missing fields, wrong resort). Retrying gives the same failure every time, so sending them straight to the DLQ is correct.
+- **Temporary failures are already retried elsewhere:**
+  - Publish fails → 503, and the client retries with backoff.
+  - Consumer crashes or the connection drops → the message wasn't acked, so the broker redelivers it, and dedupe stops it being counted twice.
+- **Inside `process()`:** it only touches memory, so in practice it doesn't fail temporarily. Anything that throws there and isn't a validation error is an unexpected bug.
+
+**Suggestion: a bounded retry inside the callback for unexpected errors**
+- Validation errors (`IllegalArgumentException`, a JSON parse error) → DLQ right away, as now.
+- Any other exception → retry up to 3 times in the same callback with a short wait (for example 50, 100, 200 ms), then send it to the DLQ.
+- Because it retries on the resort's own thread, **per-resort order is kept.** The cost is that a retrying message blocks its resort for up to about 350 ms, which is acceptable for something this rare.
+
+**Alternatives I'd skip**
+- **Nack with requeue:** classic queues don't count redeliveries, so a bad message can loop forever. Putting the message back can also change its position.
+- **A delayed-retry queue** (TTL plus dead-lettering back to the main queue): it's the standard pattern, but it breaks per-resort order and adds more queues.
+
+**For the doc:** describe the three layers of retry (client retries on 503, broker redelivery of unacked messages, bounded in-callback retry), and the DLQ as the final stop. You can also count DLQ messages in your monitoring to show that none were lost.
+
+Should I add the bounded in-callback retry to the consumer?
+
+===== USER =====
+add the bounded retry, validation errors go to the dlq at once, other exceptions retry up to 3 times, then the dlq. next, prefetch and batch ack from the spec: what is trade off between throughput and redelivery after a crash
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+The retry is in [ConsumerApp.java](src/main/java/ConsumerApp.java), and all 14 consumer tests pass.
+
+**Retry behavior**
+- **Bad message** (unparseable or failing validation) → DLQ immediately, with no retry.
+- **Any other exception** → retried up to 3 times on the same resort thread, waiting 50, 100 and 200 ms in between, then sent to the DLQ. Order is kept, and the 10 s log line now shows `retries`.
+- **Shutdown during a retry** → the message isn't acked, so it's redelivered later instead of going to the DLQ.
+
+## Prefetch and batch ack
+
+**Prefetch** is how many unacked messages the broker sends each channel ahead of time.
+- **Higher prefetch:** the consumer never waits for the next message, which helps throughput.
+- **The cost:** more messages are unacked at once (prefetch × 10 channels). After a crash they're all redelivered, and RabbitMQ's "ready" queue depth looks smaller than the real backlog because those messages show as "unacked."
+- **How big it needs to be:** about 150 swipes/s per resort × a ~1 ms round-trip means only a handful in flight, so 50 is already plenty. Test 10, 50 and 200 and show where the throughput curve flattens.
+
+**Batch ack** means acking every k messages at once (`multiple=true`) instead of one by one.
+- **The gain:** fewer ack frames, so less broker work.
+- **The cost:** up to k already-processed messages are redelivered after a failure.
+- **Two catches:**
+  - k must be well below the prefetch. Otherwise the broker stops sending once prefetch is reached, while the consumer is still waiting to fill a batch, and the channel stalls.
+  - The last few messages before traffic stops stay unacked until the next message arrives.
+
+**Why redelivery is cheap in your design**
+- If the process crashes, the in-memory state is gone anyway, so redelivered messages are simply counted once into the fresh state.
+- If only the channel drops, dedupe skips the ones already counted.
+
+So the extra redelivery only costs replay time, not correctness.
+
+**Recommendation:** keep acking one message at a time and tune only the prefetch. Batch ack adds the stall risk and makes failures harder to handle (a nack in the middle of a batch has to ack the earlier messages first). If you want it as a tuning experiment, use k ≈ prefetch / 4.
+
+===== USER =====
+keep single acks and tune only the prefetch. the spec asks for a consumer health check and auto-restart. What is the simplest way to do both?
+
+===== CLAUDE =====
+Let systemd do the restarting, and have the consumer exit when it detects it's unhealthy. Then you only need a small self-check inside the app.
+
+**1. Auto-restart: a systemd unit**
+```ini
+# /etc/systemd/system/skitrak-consumer.service
+[Unit]
+Description=SkiTrak consumer
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/skitrak/consumer.env
+ExecStart=/usr/bin/java -jar /opt/skitrak/skitrak-consumer.jar
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+`Restart=always` brings it back after a crash, an `OutOfMemoryError`, or a deliberate exit. It also starts the consumer when the EC2 instance boots.
+
+**2. Health check: the consumer checks itself and exits if it's unhealthy**
+- Every 10 s, check whether the connection is open. If it has been closed for more than 60 s, the library's automatic recovery isn't working, so exit with an error and let systemd restart the process cleanly.
+- Make the consumer-cancel callback (currently empty) exit too. The broker cancels a consumer when its queue is deleted.
+
+**3. A small `/health` endpoint for monitoring:** the JDK's built-in `HttpServer`, about 10 lines, on port 8081. It returns 200 with `connected`, `processed`, `duplicates`, `failed` and `orderingViolations`. Your monitoring script can poll it, and it makes a good screenshot.
+
+**Limits to state in the doc**
+- A restart loses the in-memory totals, the limitation you already accepted.
+- A hung JVM, as opposed to a crashed one, isn't detected. Catching that would need systemd's watchdog, which isn't worth it here.
+
+Should I add the self-check, the `/health` endpoint and the unit file?
+
+===== USER =====
+Yes, add all three in the simplest form
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+All three are added. All 15 consumer tests pass. I also started the jar with no broker running: it exits with code 1, so systemd would just retry every 5 s until RabbitMQ is reachable. The self-check and `/health` haven't run against a real broker yet.
+
+1. **Self-check** ([ConsumerApp.java](src/main/java/ConsumerApp.java)): every 10 s the main thread checks the connection. The process exits with code 1, and systemd restarts it, if:
+   - the connection has been down for more than 60 s, or
+   - the broker cancels a resort's consumer.
+2. **`/health`** on port 8081 (`HEALTH_PORT`): returns 200 while connected and 503 when not, with `processed`, `duplicates`, `retries`, `failed` and `orderingViolations`.
+3. **Auto-restart:** [skitrak-consumer.service](../deployment/skitrak-consumer.service) uses `Restart=always` with a 5 s delay and starts the consumer at boot. Its comments include the install commands. [consumer.env.example](../deployment/consumer.env.example) holds the settings.
+
+Each restart starts with empty in-memory totals, as you already accepted.
+
+===== USER =====
+update the A1 client: create the eventId once per swipe and reuse it on retries, retry only on 503, and report retries separately from failures. Keep it simple.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+I updated both client parts (`client-part1` and `client-part2`), and both build. I checked them against a small fake server:
+
+| Server response | Attempts | Result |
+|---|---|---|
+| 503, 503, then 201 | 3 | success, 2 retries |
+| 400 | 1 | failure, no retry |
+| 503 every time | 6 | failure after 5 retries |
+
+In every case, all attempts sent exactly the same body with the same `eventId`.
+
+**Changes**
+- **`SwipeEvent`:** creates a UUID `eventId` once, when the swipe is generated, and includes it in the body. The request is built once, so retries resend the same id.
+- **`SwipeSender`:** retries only on 503, with the same backoff as before (50 ms doubling to 800 ms, up to 5 retries). Every other response, and any network error, counts as a failure straight away. A new `RETRIES` counter tracks retries.
+- **`SkiClient`:** the progress line and final summary now show retries next to failures. Part 2's CSV still records every attempt.
+
+**A consequence to check before the failover test:** while an instance dies, the ALB answers 502 or 504, and connections can reset with a network error. With 503-only retries, all of those count as failures. If you want failover to show as retries instead, add 502, 504 and network errors to the retry list. That's safe because the `eventId` makes resending harmless.
+
+Should the client also retry 502, 504 and network errors?
+
+===== USER =====
+yes. retry on 503, 502, 504, timeouts and network errors.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+Both clients now retry on 502, 503, 504, timeouts and network errors. Everything else, including 400, fails right away. Both build and pass the fake-server check:
+
+| Server response | Attempts | Result |
+|---|---|---|
+| 503, 503, then 201 | 3 | success |
+| 502, 504, then 201 | 3 | success |
+| Connection dropped, then 201 | 2 | success |
+| 400 | 1 | failure, no retry |
+| 503 every time | 6 | failure after 5 retries |
+
+Every attempt resent exactly the same body with the same `eventId`, and the retry count came to 10 as expected.
+
+The rule lives in one `retryable(status)` method in each `SwipeSender`. Any exception counts as `-1` (timeout or network error). The summary line now just says `Retries:`.
+
+I didn't trigger a real timeout, since the request timeout is 10 s. A timeout raises `HttpTimeoutException`, which is caught and retried the same way as the dropped connection above.
+
+===== USER =====
+sticky session need the client to send the cookie back but my java httpClient does not keep cookies. What happens to my swipe POSTs and my webSocket connections behind the alb?
+
+===== CLAUDE =====
+Nothing breaks. Without the cookie, ALB stickiness simply has no effect, and your design doesn't need it.
+
+**Swipe POSTs**
+- The ALB picks a server separately for every request, even on a reused keep-alive connection. Without the cookie, your POSTs spread across all servers, which is the even distribution you want to show.
+- If cookies were kept, it would be worse. All 128 sender threads share one `HttpClient`, so they'd share one cookie and **all pile onto a single server**. Not keeping cookies is the right behavior for the ingest load test.
+
+**WebSocket connections**
+- The upgrade is one HTTP request, so the ALB sends it to one server, and the WebSocket stays on that server for as long as it's open. No cookie is needed for that. AWS calls WebSockets "inherently sticky."
+- The cookie would only matter **when reconnecting**. Without it, a reconnect may land on a different server. With the backplane that's fine: every server receives every resort's updates and caches the latest snapshot, so the client gets it right away.
+
+**What to do for the spec**
+- Turn stickiness on in the target group anyway, since the spec requires it, and explain in the doc why your design doesn't depend on it.
+- To check that each WebSocket stays on one server, log `serverId` in `@OnOpen` and `@OnClose` on the server. Each subscriber should open and close on the same instance, and move only when it reconnects.
+- If you want reconnects to return to the same server, give each `LeaderboardSubscriber` its own `HttpClient` with a `CookieManager`. Don't share one: a shared cookie would pin all 10 subscribers to the same server.
+
+===== USER =====
+can the ALB idle timeout close a quiet WebSocket? Is the 5s republish enough to keep it alive?
+
+===== CLAUDE =====
+Yes, the ALB will close a WebSocket that sends nothing in either direction for the idle timeout (60 s by default). The 5 s republish keeps it open most of the time, but not always.
+
+**When the republish covers it:** once a resort has had at least one swipe, the consumer republishes that resort's board every 5 s for as long as it runs, even after the load test ends. That's far below any idle timeout.
+
+**When it doesn't**
+- **Before the first swipe for a resort.** The consumer has no board yet, so it publishes nothing for that resort. Subscribers that connect early and wait more than 60 s get closed.
+- **While the consumer is down or restarting.** A restarted consumer starts empty, so there's no republish until new swipes arrive.
+- **While the backplane connection is reconnecting.** Nothing reaches that server.
+
+In each case your A1 subscriber reconnects, but you get extra reconnects in the results that have nothing to do with failures.
+
+**Fix**
+- **Have the server ping each WebSocket session every 30 s.** Ping frames count as traffic for the ALB, and the connection then stays open whether or not leaderboard data is flowing. It's a few lines in `LeaderboardEndpoint`: a timer calling `sendPing` on every open session.
+- **Set the ALB idle timeout to 120 s** (the spec asks for more than 60 s). That leaves room for a missed ping.
+
+With both, quiet connections stay open, and the republish only has to keep caches fresh.
+
+Should I add the 30 s ping to `LeaderboardEndpoint`?
+
+===== USER =====
+add the 30s ping. then write the ALB setup as aws CLI commands using the setting from the spec with a 120s idle timeout. keep it simple.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+I added the 30 s ping and wrote the ALB script. All 15 server tests pass, and the ping has a unit test. I haven't run the script, since it would create real AWS resources. I checked its shell syntax, and every flag and attribute name it uses against your local AWS CLI.
+
+**Ping** ([LeaderboardEndpoint.java](server-v2/src/main/java/LeaderboardEndpoint.java)): one background thread sends a WebSocket ping to every open session every 30 s and removes closed ones. It starts with the backplane and stops at shutdown.
+
+**ALB** ([alb-setup.sh](deployment/alb-setup.sh)): fill in the four values at the top (VPC, two subnets, the ALB's security group, instance IDs), then run:
+```bash
+bash deployment/alb-setup.sh
+```
+It creates:
+- **Target group:** Tomcat on port 8080. Health check every 30 s with a 5 s timeout, healthy after 2 passes, unhealthy after 3 failures. Sticky sessions with the ALB's cookie.
+- **Load balancer:** internet-facing, idle timeout 120 s. WebSocket needs no setting; the ALB passes it through on a normal listener.
+- **Listener** on port 80, and it registers your instances.
+
+At the end it prints the client URL.
+
+**Two things to know**
+- **Health check path:** the spec says `/health`, but the WAR is served under `/skitrak`, so the script uses `/skitrak/health`. Deploy the WAR as `ROOT.war` if you want plain `/health`.
+- **Failover is slow to detect:** 3 failures × 30 s means the ALB takes up to about 90 s to stop sending traffic to a dead instance. During your failover test, those requests show up as client retries, which is expected.
+
+===== USER =====
+write a script to set up RabbitMQ on its own ec2 instance with the management UI and a non-guest user.
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+The script is [rabbitmq-setup.sh](deployment/rabbitmq-setup.sh). I checked its shell syntax but haven't run it, since Docker isn't running here and it's meant for the EC2 instance.
+
+Run it on the RabbitMQ instance:
+```bash
+RABBIT_PASS='choose-a-password' bash rabbitmq-setup.sh
+```
+
+**What it does**
+- Installs Docker (Amazon Linux 2023 or Ubuntu) and runs `rabbitmq:3.13-management`. The container restarts automatically, including after a reboot.
+- Creates the user `skitrak` (change it with `RABBIT_USER`) instead of `guest`. The password comes from `RABBIT_PASS`, so it isn't stored in the script.
+- Keeps the data in a Docker volume with a fixed hostname, so durable queues survive restarts.
+- Waits until the broker answers, then prints the user list, the `RABBIT_HOST` value for your servers and consumer, and a few useful commands.
+
+**Before running it**
+- **Security group:** allow 5672 from the servers' and consumer's security groups, and 15672 (the management UI) only from your own IP.
+- **Instance size:** use at least a t3.small. RabbitMQ stops accepting publishes at 40% memory use, and 10 queues × 100K messages won't fit in that on a 1 GB t2.micro. Clients would see a stream of 503s.
+- **Changing the password later:** the user is created only on the first run, when the data volume is empty. To change the password afterwards, use the `rabbitmqctl change_password` command the script prints.
+
+===== USER =====
+write a script that copies the war to a list of server IPs, sets the environment variables, and restarts Tomcat.
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+Fixing a quoting problem macOS's older bash trips on; then I'll finish.
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Read]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+The deploy script is [deploy-servers.sh](deployment/deploy-servers.sh). It passes a syntax check, including the part that runs on each server, but I haven't run it against real instances.
+
+Run it from your machine after building the WAR:
+```bash
+KEY=~/key.pem RABBIT_HOST=10.0.0.10 RABBIT_PASS='...' bash deployment/deploy-servers.sh 1.2.3.4 5.6.7.8
+```
+
+**For each server IP it:**
+1. Copies the WAR to the server.
+2. Writes Tomcat's `bin/setenv.sh` with `RABBIT_HOST`, `RABBIT_USER`, `RABBIT_PASS` and `POOL_SIZE`. The file is readable only by Tomcat's user. The password and the commands go over stdin, so the password never appears in a command line on the server.
+3. Stops Tomcat, replaces the WAR and its unpacked folder, and starts Tomcat again. It uses the systemd unit if there is one, otherwise `shutdown.sh`/`startup.sh`.
+4. Waits up to 60 s for `/skitrak/health` and prints the answer. Each server should show `broker: UP` and its own `serverId`.
+
+The defaults match your A1 setup (`ec2-user`, `/opt/tomcat9`); you can override them with `SSH_USER` and `TOMCAT_HOME`.
+
+**Before running it**
+- **The script won't deploy until the lift table is in the WAR.** Your current WAR doesn't have `lift-verticals.csv` yet, and the script checks for it.
+- **Keep A1's Tomcat setting:** `maxKeepAliveRequests="-1"` in `server.xml`. The script doesn't touch it, so new instances need it set by hand.
+
+===== USER =====
+write a script that polls the rabbitMQ management api every few seconds and saves queue depth, publish rate and ack rate to a csv
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+The monitor is [queue_monitor.py](monitoring/queue_monitor.py). It needs only Python's standard library. I ran it against a fake management API and the CSV came out correct, including the totals and a queue with no traffic yet. It hasn't been run against a real RabbitMQ.
+
+```bash
+RABBIT_PASS='...' python3 monitoring/queue_monitor.py <rabbit-host> 5 queue_metrics.csv
+```
+
+**What it records**
+- **Every 5 s, one row per queue** (the 10 resort queues, the DLQ and each server's backplane queue): `time, queue, messages, ready, unacked, publish_rate, deliver_rate, ack_rate`.
+- **A `resorts_total` row** per poll that sums the 10 resort queues. Its `messages` column is the depth you compare against the under-1,000 target.
+- **A summary line printed each poll**, e.g. `depth=150 publish=301.2/s ack=298.5/s`.
+- If a poll fails (for example, the broker restarts), it logs the error and keeps going. Running it again appends to the same file.
+
+**Notes**
+- Rates come from RabbitMQ's own 5 s averaging, so polling faster than every 5 s gives the same numbers.
+- It reaches the management UI on port 15672, so run it from the IP your security group allows, or on the RabbitMQ instance itself.
+- `messages` = ready + unacked. Consumers hold up to the prefetch per channel as unacked messages, so "ready" alone would understate the backlog.
+
+===== USER =====
+how should I measure consumer lag when the two clocks are on different machines?
+
+===== CLAUDE =====
+Two ways, and they check each other.
+
+**1. Compare timestamps, after confirming the clocks are close**
+- Each message already carries `timestamp`, set by the ingest server when it publishes. The consumer computes `now − timestamp` and reports the mean, p95 and p99.
+- On EC2, chrony syncs to the Amazon Time Sync Service, so instances in the same region are typically well under 1 ms apart. That's small against a 100 ms target. Your A1 problem (about 50 ms) came from your laptop's clock, which isn't involved here.
+- **Prove it rather than assume it:** run `chronyc tracking` on each server and on the consumer during the test, and report the "System time" offset as the error bound on your lag numbers.
+
+**2. Little's Law, using only the broker's clock**
+- lag ≈ queue depth ÷ consume rate, both from the `resorts_total` row in your monitoring CSV. For example, 150 messages ÷ 1,500/s ≈ 100 ms.
+- This doesn't involve clock skew at all, but it gives an average over time, not per-message percentiles.
+
+**For the report:** give the timestamp percentiles with the chrony offset as the error, and Little's Law as an independent check. If they agree, the lag number is solid.
+
+Should I add lag tracking to the consumer, with mean, p95 and p99 in the 10 s log line and on `/health`?
+
+===== USER =====
+add lag tracking in the simplest form: mean, p95 and p99 in the 10s log line.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Read]
+
+===== CLAUDE =====
+[tool: Read]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Write]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+Lag tracking is in [ConsumerApp.java](src/main/java/ConsumerApp.java). All 17 consumer tests pass, three runs in a row. The first version of the lag test failed once because its timing limits were too tight; I fixed the test, not the code.
+
+The 10 s log line now looks like:
+```
+processed=15000 (1500/s) lag mean=12.3ms p95=40ms p99=85ms duplicates=0 retries=0 failed=0 orderingViolations=0
+```
+or `lag=n/a` when no swipes arrived in that window.
+
+**How it works**
+- **What it measures:** for each newly counted swipe, the time the consumer received it minus the swipe's `timestamp`, which the ingest server sets just before publishing. So it covers the time in the broker and queue plus network.
+- **What it skips:** duplicates, so a late redelivery doesn't inflate the numbers.
+- **The window:** every 10 s the samples are collected, sorted and summarized, then cleared, so each line covers only the last 10 s.
+
+**One behavior change:** `timestamp` is now a required field, and a swipe without a valid one is a bad message and goes to the DLQ. Your server always sends it.
+
+As discussed, these numbers are only as accurate as the clock sync between the two machines. Record `chronyc tracking` on both during the test.
+
+===== USER =====
+walk through three failures:one server dies, rabbitMQ restarts, the consumer restarts. for each one, what do the client and the subscribers see and is any swipe lost?
+
+===== CLAUDE =====
+Short version: no swipe is ever lost without the client knowing, in any of the three. But a RabbitMQ outage longer than about 1.5 s turns swipes into visible client failures, and a consumer restart resets every total. The walkthrough also turned up two problems in the current settings (at the end).
+
+## 1. One ingest server dies (of 4)
+**Client**
+- Requests in flight on that server fail with a connection error or a 502 from the ALB, and get retried.
+- The ALB keeps sending about 1/4 of new requests to the dead server until 3 health checks fail (up to ~90 s). Each of those gets a 502 and a retry, which almost always lands on a healthy server. Expect many retries and very few, if any, failures.
+
+**Subscribers on that server**
+- Their WebSocket closes. Your A1 subscriber reconnects every 1 s and lands on a healthy server, which sends the cached snapshot right away.
+- The result is a gap of a few seconds and one reconnect per subscriber. Subscribers on other servers notice nothing.
+
+**Lost swipes:** none.
+- A swipe the dead server had already confirmed but never answered gets retried; the consumer counts it once thanks to dedupe.
+- A swipe it hadn't published yet gets retried normally.
+
+## 2. RabbitMQ restarts
+**Client**
+- Every swipe gets a 503 immediately: the pool has no connection, or the confirm was cut off.
+- The client's retries only cover about 1.5 s in total (50 + 100 + 200 + 400 + 800 ms). For any longer outage, **swipes sent during it end up as client failures.** Throughput drops to zero, then recovers.
+
+**Subscribers**
+- Their WebSockets stay open, kept alive by the pings, but no updates arrive.
+- Once the backplane reconnects, the next change or the 5 s republish brings them up to date.
+
+**Lost swipes:** none silently.
+- Confirmed swipes are persistent messages on durable queues, so they're on disk and survive the restart.
+- Swipes the consumer had received but not acked are redelivered, and dedupe skips the ones already counted.
+- The swipes the client gave up on are visible in its failure count.
+
+## 3. The consumer restarts
+**Client:** sees nothing. The servers keep publishing, and swipes wait in the queues.
+
+**Subscribers**
+- No updates for about 7 s (the 5 s systemd delay plus JVM startup).
+- Then the leaderboards **restart from small totals**, because the new consumer begins with empty memory.
+
+**Lost swipes:** none from the queues. Up to 50 unacked messages per resort are redelivered, and the backlog drains (a spike in queue depth and lag in your monitoring). But every total built from earlier swipes is gone: the in-memory limitation you already accepted.
+
+## Two problems the walkthrough exposed
+1. **The servers can reconnect late.** The pool's backoff doubles up to 30 s. After a 20 s outage, the next attempt happens at about 31 s, so swipes keep failing for about 11 s after RabbitMQ is already back. A cap around 5 s would fix this.
+2. **A long broker outage resets the consumer's totals.** If RabbitMQ is down for more than 60 s, the consumer's self-check exits, and the restart wipes all totals, even though the consumer itself was fine and the library would have reconnected. Raising the limit (for example to 10 minutes) avoids that.
+
+Should I cap the pool's backoff at 5 s and raise the consumer's down limit to 10 minutes?
+
+===== USER =====
+change both. then review all the code for anything could be simplified
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+Both settings are changed. Now reading through all the code for the review.
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Read]
+
+===== CLAUDE =====
+[tool: Read]
+
+===== CLAUDE =====
+[tool: Read]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+Both changes are in, and all 32 server and consumer tests pass.
+- **Pool backoff:** the servers' reconnect now waits at most 5 s between attempts ([ChannelPool.java](server-v2/src/main/java/ChannelPool.java)).
+- **Consumer down limit:** it now waits 10 minutes before exiting for a restart ([ConsumerApp.java](consumer/src/main/java/ConsumerApp.java)).
+
+## Simplification review
+The code is already fairly small. These are the changes worth making, most useful first. I haven't applied any of them.
+
+**Worth doing**
+1. **Keep only one client.** `client-part2` does everything `client-part1` does, plus the CSV and stats. Every change now has to be made twice (it was for `eventId` and retries). Use part 2 for A2 and leave part 1 as it was in A1.
+2. **Replace dead channels in one place only.** `ChannelPool` replaces a dead channel both when it's returned and when it's borrowed. Doing it only in `borrowChannel` removes one code path, and `returnChannel` shrinks to two lines.
+3. **Use `AtomicReferenceArray` in the consumer.** It replaces the `newRefs()` helper and its unchecked-cast warning for `pending` and `latest`.
+
+**Small accuracy fix found while reviewing:** in `SkierServlet`, an `IOException` from `basicPublish` is counted as a nack, and a channel closing while waiting for the confirm isn't counted at all. That second case is really an "unknown outcome," like a timeout. Separating the publish from the confirm wait makes `confirmTimeouts` and `nacks` mean exactly what the doc says, at the cost of one extra try block.
+
+**Cosmetic**
+4. **Group the consumer's fields.** `fatalReason`, `MAX_DOWN_MS` and `lagSamples` are declared halfway down the file; moving them to the top with the other state makes the class easier to read.
+5. **Drop duplicate cleanup in `LeaderboardEndpoint`.** `pingAll` and `onSnapshot` both remove closed sessions, but `@OnClose` already does that. The loops can just skip closed sessions.
+
+**Leave as is**
+- **The queue declarations exist in both the server and the consumer.** That's on purpose, so either can start first. The cost is that the two copies must stay identical.
+- **The hand-built JSON strings in `Board.toJson` and the health endpoints** are short and clear; switching to Gson wouldn't make them simpler.
+
+Should I apply 1–5 and the counter fix?
+
+===== USER =====
+apply 1,2,4,5 and the counter fix. for 3, use a concurrentHashMap instead of AtomicReferenceArray
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Read]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: Edit]
+
+===== CLAUDE =====
+[tool: mcp__ccd_turn__update_plan]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+[tool: Bash]
+
+===== CLAUDE =====
+All of it is applied. All 32 server and consumer tests pass, and the server WAR, consumer jar and client jar all build. The client has no automated tests; I didn't change it beyond removing part 1.
+
+1. **One client:** I deleted my copy of `client-part1`, so `client-part2` is now the only client. Your original A1 zip is untouched.
+2. **`ChannelPool`:** dead channels are now replaced only in `borrowChannel`. `returnChannel` is a single line: it puts the channel back unless it belongs to an old connection.
+3. **Consumer handoff:** `pending` and `latest` are now `ConcurrentHashMap<Integer, Board>`. The broadcaster takes a resort's pending board with `pending.remove(r)`, so each board is published once. `newRefs()` and the unchecked cast are gone.
+4. **Consumer fields:** all constants and state are now at the top of [ConsumerApp.java](consumer/src/main/java/ConsumerApp.java), grouped into aggregation state and metrics/health.
+5. **`LeaderboardEndpoint`:** `pingAll` and `onSnapshot` now just skip closed sessions; `@OnClose` removes them.
+
+**Counter fix** ([SkierServlet.java](server-v2/src/main/java/SkierServlet.java)):
+
+| What happened | Counted as |
+|---|---|
+| The publish itself failed | neither (a plain 503) |
+| The broker refused it | `nacks` |
+| Confirm timed out, the channel closed while waiting, or the thread was interrupted | `confirmTimeouts` (outcome unknown) |
+
+So `confirmTimeouts` now counts every case where the swipe might already be in the queue, which is the number to compare with the consumer's `duplicates`.

@@ -1,0 +1,24 @@
+Dec 07 18:54:01 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=2 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:54:11 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=2 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:54:21 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=2 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:54:31 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=2 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:54:41 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=2 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:54:51 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=8987 (899/s) lag mean=3.9ms p95=9ms p99=14ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:55:01 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=35641 (2665/s) lag mean=6.2ms p95=11ms p99=103ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:55:11 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=67871 (3223/s) lag mean=19.6ms p95=93ms p99=168ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:55:21 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=107031 (3916/s) lag mean=23.4ms p95=90ms p99=149ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:55:31 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=145325 (3829/s) lag mean=24.0ms p95=83ms p99=130ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:55:41 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=183991 (3867/s) lag mean=25.7ms p95=89ms p99=136ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:55:51 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=222390 (3840/s) lag mean=25.1ms p95=87ms p99=134ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:56:01 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=260394 (3800/s) lag mean=25.4ms p95=91ms p99=152ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:56:11 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=297023 (3663/s) lag mean=21.7ms p95=83ms p99=131ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:56:21 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=335756 (3873/s) lag mean=25.7ms p95=88ms p99=133ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:56:31 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=374424 (3867/s) lag mean=24.9ms p95=87ms p99=133ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:56:41 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=412892 (3847/s) lag mean=25.6ms p95=88ms p99=132ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:56:51 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=451517 (3863/s) lag mean=29.5ms p95=106ms p99=200ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:57:01 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=488260 (3674/s) lag mean=25.8ms p95=87ms p99=134ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:57:11 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=500002 (1174/s) lag mean=20.4ms p95=78ms p99=125ms duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:57:21 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=500002 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:57:31 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=500002 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:57:41 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=500002 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0
+Dec 07 18:57:51 ip-172-31-3-6.us-west-2.compute.internal java[26617]: processed=500002 (0/s) lag=n/a duplicates=1 retries=0 failed=0 orderingViolations=0

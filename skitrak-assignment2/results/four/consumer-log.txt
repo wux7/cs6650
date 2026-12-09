@@ -1,0 +1,12 @@
+Dec 07 21:27:00 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=0 (0/s) lag=n/a duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:27:10 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=5125 (513/s) lag mean=4.3ms p95=8ms p99=12ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:27:20 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=31985 (2686/s) lag mean=4.7ms p95=10ms p99=16ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:27:30 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=84448 (5246/s) lag mean=10.9ms p95=17ms p99=21ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:27:40 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=141904 (5746/s) lag mean=11.7ms p95=18ms p99=25ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:27:50 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=199127 (5722/s) lag mean=12.9ms p95=19ms p99=57ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:28:00 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=254871 (5574/s) lag mean=14.0ms p95=20ms p99=104ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:28:10 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=299516 (4465/s) lag mean=12.7ms p95=23ms p99=38ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:28:20 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=356613 (5710/s) lag mean=12.3ms p95=19ms p99=29ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:28:30 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=412280 (5567/s) lag mean=12.6ms p95=19ms p99=28ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:28:40 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=469337 (5706/s) lag mean=18.5ms p95=30ms p99=233ms duplicates=0 retries=0 failed=0 orderingViolations=0
+Dec 07 21:28:50 ip-172-31-3-6.us-west-2.compute.internal java[32074]: processed=500000 (3066/s) lag mean=11.9ms p95=18ms p99=33ms duplicates=0 retries=0 failed=0 orderingViolations=0
