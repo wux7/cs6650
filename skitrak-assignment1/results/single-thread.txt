@@ -1,0 +1,8 @@
+First request (with connection setup): 72.08 ms
+Average RTT over 1000 requests (keep-alive): 20.65 ms
+Single thread throughput: 48 req/s
+Little's Law prediction with 32 threads: 1550 req/s
+Little's Law prediction with 64 threads: 3099 req/s
+Little's Law prediction with 128 threads: 6198 req/s
+Little's Law prediction with 200 threads: 9684 req/s
+Little's Law prediction with 256 threads: 12396 req/s

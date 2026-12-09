@@ -1,0 +1,27 @@
+$ java -jar target/client-part1.jar http://<EC2-IP>:8080/skitrak 128 10
+
+========== INGEST ==========
+Successful swipes:   500000
+Failed swipes:       0
+Warmup time:         26.66 s (32000 swipes, 1200 swipes/s)
+Main phase time:     316.95 s (128 threads, 1477 swipes/s)
+Total wall time:     343.62 s
+Overall throughput:  1455 swipes/s
+HTTP connections:    1 shared keep-alive pool, up to 128 concurrent connections (1 per sender thread)
+Errors by type (every failed attempt, incl. retries):
+  3 x HttpTimeoutException: request timed out
+
+========== SUBSCRIBE ==========
+resort  1: updates=688, connect time=68 ms, reconnects=0
+resort  2: updates=688, connect time=48 ms, reconnects=0
+resort  3: updates=688, connect time=48 ms, reconnects=0
+resort  4: updates=688, connect time=55 ms, reconnects=0
+resort  5: updates=688, connect time=55 ms, reconnects=0
+resort  6: updates=688, connect time=59 ms, reconnects=0
+resort  7: updates=688, connect time=57 ms, reconnects=0
+resort  8: updates=688, connect time=61 ms, reconnects=0
+resort  9: updates=688, connect time=56 ms, reconnects=0
+resort 10: updates=687, connect time=55 ms, reconnects=0
+Total leaderboard updates: 6879
+WebSocket connections: 10, reconnections: 0
+Push latency: mean=-48.6 ms, median=-49 ms, max=43 ms
