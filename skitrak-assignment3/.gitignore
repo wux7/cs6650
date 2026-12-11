@@ -1,0 +1,12 @@
+target/
+dependency-reduced-pom.xml
+.DS_Store
+*.env
+!*.env.example
+*.pem
+
+__pycache__/
+results-smoke/
+swipes.csv
+# the batch size configs and the saved test configs hold no secrets
+!load-tests/**/*.env

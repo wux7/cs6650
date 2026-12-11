@@ -1,0 +1,75 @@
+Picked up JAVA_TOOL_OPTIONS: -Xmx1200m
+Server: http://skitrak-alb-1445973656.us-west-2.elb.amazonaws.com/skitrak
+Main phase threads: 128, resorts: 10
+[  10s] success=25058 failed=0 retries=0  (2505/s in last 10s)
+[  20s] success=82043 failed=0 retries=60  (5698/s in last 10s)
+[  30s] success=137834 failed=0 retries=397  (5579/s in last 10s)
+[  40s] success=193919 failed=0 retries=828  (5608/s in last 10s)
+[  50s] success=249908 failed=0 retries=1292  (5598/s in last 10s)
+[  60s] success=306062 failed=0 retries=1674  (5615/s in last 10s)
+[  70s] success=361894 failed=0 retries=2068  (5583/s in last 10s)
+[  80s] success=417957 failed=0 retries=2493  (5606/s in last 10s)
+[  90s] success=473734 failed=0 retries=2884  (5577/s in last 10s)
+[ 100s] success=529778 failed=0 retries=3309  (5604/s in last 10s)
+[ 110s] success=585960 failed=0 retries=3769  (5618/s in last 10s)
+[ 120s] success=641925 failed=0 retries=4174  (5596/s in last 10s)
+[ 130s] success=697751 failed=0 retries=4585  (5582/s in last 10s)
+[ 140s] success=753987 failed=0 retries=4972  (5623/s in last 10s)
+[ 150s] success=809685 failed=0 retries=5396  (5569/s in last 10s)
+[ 160s] success=866002 failed=0 retries=5806  (5631/s in last 10s)
+[ 170s] success=922086 failed=0 retries=6224  (5608/s in last 10s)
+[ 180s] success=977923 failed=0 retries=6655  (5583/s in last 10s)
+[ 190s] success=1033854 failed=0 retries=7045  (5593/s in last 10s)
+[ 200s] success=1089892 failed=0 retries=7472  (5603/s in last 10s)
+[ 210s] success=1145863 failed=0 retries=7848  (5597/s in last 10s)
+[ 220s] success=1201955 failed=0 retries=8268  (5609/s in last 10s)
+[ 230s] success=1258122 failed=0 retries=8640  (5616/s in last 10s)
+[ 240s] success=1313855 failed=0 retries=9068  (5573/s in last 10s)
+[ 250s] success=1370090 failed=0 retries=9482  (5623/s in last 10s)
+[ 260s] success=1425933 failed=0 retries=9689  (5584/s in last 10s)
+[ 270s] success=1481120 failed=0 retries=9809  (5518/s in last 10s)
+
+========== INGEST ==========
+Successful swipes:   1500000
+Failed swipes:       0
+Retries:             9809
+Total requests (incl. retries): 1509809
+Warmup time:         12.03 s (32000 swipes, 2661 swipes/s)
+Main phase time:     264.78 s (128 threads, 5544 swipes/s)
+Total wall time:     276.81 s
+Overall throughput:  5419 swipes/s
+
+Ingest latency (ms):
+  mean=15.42  median=15.0  p95=24  p99=29  min=1  max=683
+Throughput per resort (swipes/s):
+  resort  1: 149883 swipes, 541/s
+  resort  2: 150271 swipes, 543/s
+  resort  3: 150129 swipes, 542/s
+  resort  4: 150769 swipes, 545/s
+  resort  5: 149299 swipes, 539/s
+  resort  6: 149905 swipes, 542/s
+  resort  7: 150513 swipes, 544/s
+  resort  8: 150089 swipes, 542/s
+  resort  9: 149673 swipes, 541/s
+  resort 10: 149469 swipes, 540/s
+Errors by type (every failed attempt, incl. retries):
+  9809 x HTTP 429
+
+========== SUBSCRIBE ==========
+resort  1: updates=103, connect time=231 ms, reconnects=0
+resort  2: updates=105, connect time=9 ms, reconnects=0
+resort  3: updates=105, connect time=10 ms, reconnects=0
+resort  4: updates=104, connect time=10 ms, reconnects=0
+resort  5: updates=98, connect time=7 ms, reconnects=0
+resort  6: updates=104, connect time=13 ms, reconnects=0
+resort  7: updates=100, connect time=7 ms, reconnects=0
+resort  8: updates=101, connect time=6 ms, reconnects=0
+resort  9: updates=94, connect time=8 ms, reconnects=0
+resort 10: updates=110, connect time=7 ms, reconnects=0
+Total leaderboard updates delivered: 1024
+WebSocket connections: 10, reconnections: 0
+Push latency (ms, includes clock skew between machines):
+  mean=12.82  median=6.0  p95=16  p99=32
+
+CSV written to results/endurance/run-3/swipes.csv and results/endurance/run-3/throughput.csv
+No -Drabbit=http://<rabbit-host>:15672 given: skipping the /metrics call.

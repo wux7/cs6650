@@ -1,0 +1,806 @@
+Server: http://skitrak-alb-1445973656.us-west-2.elb.amazonaws.com/skitrak
+Main phase threads: 256, resorts: 10
+[  10s] success=25276 failed=0 retries=0  (2527/s in last 10s)
+[  20s] success=80262 failed=0 retries=0  (5498/s in last 10s)
+[  30s] success=150918 failed=0 retries=0  (7065/s in last 10s)
+[  40s] success=221587 failed=0 retries=5  (7066/s in last 10s)
+[  50s] success=292736 failed=0 retries=5  (7114/s in last 10s)
+[  60s] success=363894 failed=0 retries=11  (7115/s in last 10s)
+[  70s] success=433649 failed=0 retries=11  (6975/s in last 10s)
+[  80s] success=504671 failed=0 retries=11  (7102/s in last 10s)
+[  90s] success=576567 failed=0 retries=11  (7189/s in last 10s)
+[ 100s] success=648024 failed=0 retries=11  (7145/s in last 10s)
+[ 110s] success=719172 failed=0 retries=11  (7114/s in last 10s)
+[ 120s] success=790948 failed=0 retries=11  (7177/s in last 10s)
+[ 130s] success=862504 failed=0 retries=11  (7155/s in last 10s)
+[ 140s] success=933645 failed=0 retries=11  (7114/s in last 10s)
+[ 150s] success=1000000 failed=0 retries=11  (6635/s in last 10s)
+
+========== INGEST ==========
+Successful swipes:   1000000
+Failed swipes:       0
+Retries:             11
+Total requests (incl. retries): 1000011
+Warmup time:         12.05 s (32000 swipes, 2656 swipes/s)
+Main phase time:     137.62 s (256 threads, 7034 swipes/s)
+Total wall time:     149.67 s
+Overall throughput:  6681 swipes/s
+
+Ingest latency (ms):
+  mean=35.38  median=34.0  p95=57  p99=77  min=4  max=265
+Throughput per resort (swipes/s):
+  resort  1:  99950 swipes, 668/s
+  resort  2: 100390 swipes, 671/s
+  resort  3: 100268 swipes, 670/s
+  resort  4:  99456 swipes, 665/s
+  resort  5:  99915 swipes, 668/s
+  resort  6: 100041 swipes, 668/s
+  resort  7: 100205 swipes, 670/s
+  resort  8:  99855 swipes, 667/s
+  resort  9:  99820 swipes, 667/s
+  resort 10: 100100 swipes, 669/s
+Errors by type (every failed attempt, incl. retries):
+  11 x HTTP 503
+
+========== SUBSCRIBE ==========
+resort  1: updates=152, connect time=218 ms, reconnects=0
+resort  2: updates=156, connect time=8 ms, reconnects=0
+resort  3: updates=142, connect time=10 ms, reconnects=0
+resort  4: updates=157, connect time=9 ms, reconnects=0
+resort  5: updates=169, connect time=6 ms, reconnects=0
+resort  6: updates=158, connect time=7 ms, reconnects=0
+resort  7: updates=157, connect time=6 ms, reconnects=0
+resort  8: updates=159, connect time=6 ms, reconnects=0
+resort  9: updates=188, connect time=7 ms, reconnects=0
+resort 10: updates=157, connect time=6 ms, reconnects=0
+Total leaderboard updates delivered: 1595
+WebSocket connections: 10, reconnections: 0
+Push latency (ms, includes clock skew between machines):
+  mean=55.56  median=13.0  p95=23  p99=88
+
+CSV written to /home/ec2-user/a3/load-tests/results/batch-stress/swipes.csv and /home/ec2-user/a3/load-tests/results/batch-stress/throughput.csv
+
+========== METRICS ==========
+waiting for the consumer to save everything: 675 swipes still in the queues
+waiting for the consumer to save everything: 261 swipes still in the queues
+[ 160s] success=1000000 failed=0 retries=11  (0/s in last 10s)
+waiting for the consumer to save everything: 0 swipes still in the queues
+waiting for the consumer to save everything: 0 swipes still in the queues
+{
+  "params": {
+    "skierID": 1,
+    "resortID": 1,
+    "dayID": 1,
+    "start": "2026-12-10T20:57:39.130135Z",
+    "end": "2026-12-10T21:00:08.637964Z"
+  },
+  "core": {
+    "skierStats": {
+      "ms": 2.2,
+      "rows": [
+        {
+          "resort_id": 3,
+          "day_id": 1,
+          "runs": 4,
+          "vertical": 547,
+          "favorite_lift": 26
+        },
+        {
+          "resort_id": 4,
+          "day_id": 1,
+          "runs": 1,
+          "vertical": 250,
+          "favorite_lift": 23
+        },
+        {
+          "resort_id": 5,
+          "day_id": 1,
+          "runs": 2,
+          "vertical": 576,
+          "favorite_lift": 9
+        },
+        {
+          "resort_id": 7,
+          "day_id": 1,
+          "runs": 1,
+          "vertical": 296,
+          "favorite_lift": 37
+        },
+        {
+          "resort_id": 8,
+          "day_id": 1,
+          "runs": 3,
+          "vertical": 773,
+          "favorite_lift": 9
+        }
+      ]
+    },
+    "resortLeaderboard": {
+      "ms": 69.8,
+      "rows": [
+        {
+          "skier_id": 70623,
+          "vertical": 1913
+        },
+        {
+          "skier_id": 47457,
+          "vertical": 1881
+        },
+        {
+          "skier_id": 86615,
+          "vertical": 1877
+        },
+        {
+          "skier_id": 23250,
+          "vertical": 1875
+        },
+        {
+          "skier_id": 19770,
+          "vertical": 1825
+        },
+        {
+          "skier_id": 21765,
+          "vertical": 1821
+        },
+        {
+          "skier_id": 87390,
+          "vertical": 1750
+        },
+        {
+          "skier_id": 38436,
+          "vertical": 1720
+        },
+        {
+          "skier_id": 4879,
+          "vertical": 1700
+        },
+        {
+          "skier_id": 44917,
+          "vertical": 1700
+        },
+        {
+          "skier_id": 84398,
+          "vertical": 1684
+        },
+        {
+          "skier_id": 643,
+          "vertical": 1675
+        },
+        {
+          "skier_id": 3098,
+          "vertical": 1656
+        },
+        {
+          "skier_id": 614,
+          "vertical": 1650
+        },
+        {
+          "skier_id": 36585,
+          "vertical": 1639
+        },
+        {
+          "skier_id": 60800,
+          "vertical": 1623
+        },
+        {
+          "skier_id": 99076,
+          "vertical": 1605
+        },
+        {
+          "skier_id": 29837,
+          "vertical": 1566
+        },
+        {
+          "skier_id": 23327,
+          "vertical": 1564
+        },
+        {
+          "skier_id": 81921,
+          "vertical": 1552
+        },
+        {
+          "skier_id": 44959,
+          "vertical": 1552
+        },
+        {
+          "skier_id": 37406,
+          "vertical": 1542
+        },
+        {
+          "skier_id": 49927,
+          "vertical": 1524
+        },
+        {
+          "skier_id": 81670,
+          "vertical": 1512
+        },
+        {
+          "skier_id": 6821,
+          "vertical": 1505
+        },
+        {
+          "skier_id": 53591,
+          "vertical": 1502
+        },
+        {
+          "skier_id": 50340,
+          "vertical": 1497
+        },
+        {
+          "skier_id": 42426,
+          "vertical": 1490
+        },
+        {
+          "skier_id": 5751,
+          "vertical": 1484
+        },
+        {
+          "skier_id": 63515,
+          "vertical": 1481
+        },
+        {
+          "skier_id": 79588,
+          "vertical": 1479
+        },
+        {
+          "skier_id": 50560,
+          "vertical": 1479
+        },
+        {
+          "skier_id": 37443,
+          "vertical": 1477
+        },
+        {
+          "skier_id": 65379,
+          "vertical": 1476
+        },
+        {
+          "skier_id": 8634,
+          "vertical": 1469
+        },
+        {
+          "skier_id": 73938,
+          "vertical": 1469
+        },
+        {
+          "skier_id": 93061,
+          "vertical": 1465
+        },
+        {
+          "skier_id": 3436,
+          "vertical": 1465
+        },
+        {
+          "skier_id": 58630,
+          "vertical": 1462
+        },
+        {
+          "skier_id": 66188,
+          "vertical": 1462
+        },
+        {
+          "skier_id": 83883,
+          "vertical": 1460
+        },
+        {
+          "skier_id": 47940,
+          "vertical": 1456
+        },
+        {
+          "skier_id": 24226,
+          "vertical": 1451
+        },
+        {
+          "skier_id": 33795,
+          "vertical": 1448
+        },
+        {
+          "skier_id": 41976,
+          "vertical": 1446
+        },
+        {
+          "skier_id": 60995,
+          "vertical": 1443
+        },
+        {
+          "skier_id": 51055,
+          "vertical": 1441
+        },
+        {
+          "skier_id": 11171,
+          "vertical": 1440
+        },
+        {
+          "skier_id": 98284,
+          "vertical": 1437
+        },
+        {
+          "skier_id": 27998,
+          "vertical": 1433
+        },
+        {
+          "skier_id": 90997,
+          "vertical": 1431
+        },
+        {
+          "skier_id": 44229,
+          "vertical": 1430
+        },
+        {
+          "skier_id": 80768,
+          "vertical": 1430
+        },
+        {
+          "skier_id": 24270,
+          "vertical": 1429
+        },
+        {
+          "skier_id": 54318,
+          "vertical": 1428
+        },
+        {
+          "skier_id": 57899,
+          "vertical": 1426
+        },
+        {
+          "skier_id": 43293,
+          "vertical": 1426
+        },
+        {
+          "skier_id": 63710,
+          "vertical": 1425
+        },
+        {
+          "skier_id": 16614,
+          "vertical": 1424
+        },
+        {
+          "skier_id": 32167,
+          "vertical": 1420
+        },
+        {
+          "skier_id": 57021,
+          "vertical": 1416
+        },
+        {
+          "skier_id": 15714,
+          "vertical": 1408
+        },
+        {
+          "skier_id": 96887,
+          "vertical": 1407
+        },
+        {
+          "skier_id": 67083,
+          "vertical": 1406
+        },
+        {
+          "skier_id": 39262,
+          "vertical": 1404
+        },
+        {
+          "skier_id": 5971,
+          "vertical": 1400
+        },
+        {
+          "skier_id": 83640,
+          "vertical": 1399
+        },
+        {
+          "skier_id": 85352,
+          "vertical": 1398
+        },
+        {
+          "skier_id": 40940,
+          "vertical": 1398
+        },
+        {
+          "skier_id": 79270,
+          "vertical": 1395
+        },
+        {
+          "skier_id": 65846,
+          "vertical": 1395
+        },
+        {
+          "skier_id": 42034,
+          "vertical": 1391
+        },
+        {
+          "skier_id": 52862,
+          "vertical": 1391
+        },
+        {
+          "skier_id": 15775,
+          "vertical": 1389
+        },
+        {
+          "skier_id": 81116,
+          "vertical": 1384
+        },
+        {
+          "skier_id": 31123,
+          "vertical": 1383
+        },
+        {
+          "skier_id": 92178,
+          "vertical": 1380
+        },
+        {
+          "skier_id": 21373,
+          "vertical": 1380
+        },
+        {
+          "skier_id": 26230,
+          "vertical": 1380
+        },
+        {
+          "skier_id": 25299,
+          "vertical": 1379
+        },
+        {
+          "skier_id": 55861,
+          "vertical": 1376
+        },
+        {
+          "skier_id": 14278,
+          "vertical": 1375
+        },
+        {
+          "skier_id": 50090,
+          "vertical": 1374
+        },
+        {
+          "skier_id": 12957,
+          "vertical": 1373
+        },
+        {
+          "skier_id": 82436,
+          "vertical": 1372
+        },
+        {
+          "skier_id": 71015,
+          "vertical": 1372
+        },
+        {
+          "skier_id": 64498,
+          "vertical": 1371
+        },
+        {
+          "skier_id": 70601,
+          "vertical": 1370
+        },
+        {
+          "skier_id": 25225,
+          "vertical": 1369
+        },
+        {
+          "skier_id": 35498,
+          "vertical": 1369
+        },
+        {
+          "skier_id": 78526,
+          "vertical": 1365
+        },
+        {
+          "skier_id": 75867,
+          "vertical": 1364
+        },
+        {
+          "skier_id": 51445,
+          "vertical": 1361
+        },
+        {
+          "skier_id": 2486,
+          "vertical": 1360
+        },
+        {
+          "skier_id": 25366,
+          "vertical": 1360
+        },
+        {
+          "skier_id": 22627,
+          "vertical": 1358
+        },
+        {
+          "skier_id": 23062,
+          "vertical": 1357
+        },
+        {
+          "skier_id": 43416,
+          "vertical": 1355
+        },
+        {
+          "skier_id": 43467,
+          "vertical": 1354
+        },
+        {
+          "skier_id": 7478,
+          "vertical": 1354
+        }
+      ]
+    },
+    "skierResorts": {
+      "ms": 1.7,
+      "rows": [
+        {
+          "resort_id": 3,
+          "last_activity": "2026-12-10 20:59:56.423792+00"
+        },
+        {
+          "resort_id": 4,
+          "last_activity": "2026-12-10 20:59:42.867667+00"
+        },
+        {
+          "resort_id": 5,
+          "last_activity": "2026-12-10 20:59:53.718297+00"
+        },
+        {
+          "resort_id": 7,
+          "last_activity": "2026-12-10 20:58:16.646674+00"
+        },
+        {
+          "resort_id": 8,
+          "last_activity": "2026-12-10 21:00:01.582053+00"
+        }
+      ]
+    },
+    "activeSkiers": {
+      "ms": 397.2,
+      "rows": [
+        {
+          "active_skiers": 99997
+        }
+      ]
+    }
+  },
+  "analytics": {
+    "swipesPerMinute": {
+      "ms": 625.1,
+      "rows": [
+        {
+          "minute": "2026-12-10 20:57:00+00",
+          "swipes": 87489
+        },
+        {
+          "minute": "2026-12-10 20:58:00+00",
+          "swipes": 424142
+        },
+        {
+          "minute": "2026-12-10 20:59:00+00",
+          "swipes": 428903
+        },
+        {
+          "minute": "2026-12-10 21:00:00+00",
+          "swipes": 59466
+        }
+      ]
+    },
+    "swipesPerSecond": {
+      "ms": 284.7,
+      "rows": [
+        {
+          "peak_per_sec": 7365,
+          "avg_per_sec": 6666.7
+        }
+      ]
+    },
+    "mostActiveSkiers": {
+      "ms": 735.7,
+      "rows": [
+        {
+          "skier_id": 4358,
+          "vertical": 6721,
+          "runs": 24
+        },
+        {
+          "skier_id": 17163,
+          "vertical": 6578,
+          "runs": 24
+        },
+        {
+          "skier_id": 18983,
+          "vertical": 6282,
+          "runs": 22
+        },
+        {
+          "skier_id": 68938,
+          "vertical": 6281,
+          "runs": 22
+        },
+        {
+          "skier_id": 15714,
+          "vertical": 6114,
+          "runs": 23
+        },
+        {
+          "skier_id": 70623,
+          "vertical": 6075,
+          "runs": 25
+        },
+        {
+          "skier_id": 86375,
+          "vertical": 6059,
+          "runs": 20
+        },
+        {
+          "skier_id": 89951,
+          "vertical": 6009,
+          "runs": 22
+        },
+        {
+          "skier_id": 25128,
+          "vertical": 6003,
+          "runs": 23
+        },
+        {
+          "skier_id": 21088,
+          "vertical": 5883,
+          "runs": 21
+        }
+      ]
+    },
+    "mostActiveResorts": {
+      "ms": 780.1,
+      "rows": [
+        {
+          "resort_id": 2,
+          "swipes": 100390,
+          "skiers": 63392
+        },
+        {
+          "resort_id": 3,
+          "swipes": 100268,
+          "skiers": 63354
+        },
+        {
+          "resort_id": 7,
+          "swipes": 100205,
+          "skiers": 63338
+        },
+        {
+          "resort_id": 10,
+          "swipes": 100100,
+          "skiers": 63165
+        },
+        {
+          "resort_id": 6,
+          "swipes": 100041,
+          "skiers": 63267
+        },
+        {
+          "resort_id": 1,
+          "swipes": 99950,
+          "skiers": 63072
+        },
+        {
+          "resort_id": 5,
+          "swipes": 99915,
+          "skiers": 63145
+        },
+        {
+          "resort_id": 8,
+          "swipes": 99855,
+          "skiers": 63083
+        },
+        {
+          "resort_id": 9,
+          "swipes": 99820,
+          "skiers": 63163
+        },
+        {
+          "resort_id": 4,
+          "swipes": 99456,
+          "skiers": 62908
+        }
+      ]
+    },
+    "participation": {
+      "ms": 223.4,
+      "rows": [
+        {
+          "runs": 1,
+          "skiers": 38
+        },
+        {
+          "runs": 2,
+          "skiers": 207
+        },
+        {
+          "runs": 3,
+          "skiers": 746
+        },
+        {
+          "runs": 4,
+          "skiers": 1904
+        },
+        {
+          "runs": 5,
+          "skiers": 3893
+        },
+        {
+          "runs": 6,
+          "skiers": 6182
+        },
+        {
+          "runs": 7,
+          "skiers": 9007
+        },
+        {
+          "runs": 8,
+          "skiers": 11306
+        },
+        {
+          "runs": 9,
+          "skiers": 12463
+        },
+        {
+          "runs": 10,
+          "skiers": 12578
+        },
+        {
+          "runs": 11,
+          "skiers": 11392
+        },
+        {
+          "runs": 12,
+          "skiers": 9420
+        },
+        {
+          "runs": 13,
+          "skiers": 7360
+        },
+        {
+          "runs": 14,
+          "skiers": 5153
+        },
+        {
+          "runs": 15,
+          "skiers": 3490
+        },
+        {
+          "runs": 16,
+          "skiers": 2147
+        },
+        {
+          "runs": 17,
+          "skiers": 1304
+        },
+        {
+          "runs": 18,
+          "skiers": 713
+        },
+        {
+          "runs": 19,
+          "skiers": 346
+        },
+        {
+          "runs": 20,
+          "skiers": 186
+        },
+        {
+          "runs": 21,
+          "skiers": 87
+        },
+        {
+          "runs": 22,
+          "skiers": 42
+        },
+        {
+          "runs": 23,
+          "skiers": 24
+        },
+        {
+          "runs": 24,
+          "skiers": 7
+        },
+        {
+          "runs": 25,
+          "skiers": 2
+        }
+      ]
+    }
+  },
+  "totalMs": 3124
+}
+Metrics written to /home/ec2-user/a3/load-tests/results/batch-stress/metrics.json
