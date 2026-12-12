@@ -8,8 +8,6 @@ I also used Claude to help me run the tests, read the results, and draft the per
 
 AI Transcript: `transcripts a3.txt`
 
-Conversation link: https://claude.ai/code/cshk_013pU6xKqwQcfchH2oyiSo8zQGrgtVhTk7fPoJ12rM619K
-
 ## Suggestions I accepted
 
 1. **Ack after the database commit.** In Assignment 2 the consumer acked right after the in-memory update. The AI pointed out that with a write buffer this would lose the buffered swipes in a crash, because RabbitMQ has already deleted them. I accepted acking after the commit. It gives at-least-once delivery, and the primary key on `event_id` makes a redelivered swipe harmless.
